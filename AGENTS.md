@@ -33,4 +33,4 @@ This project is organized as a **Cargo workspace**:
 - **Deterministic & testable core**: Keep RNG injectable/seedable in the poker engine so hands and simulations are reproducible and easy to unit test.
 - **No secrets in repo**: Never commit API keys or credentials for LLM providers; load them from environment variables or untracked local config.
 - **Verify changes**: Run `cargo test` and `cargo clippy` (once crates are initialized) after making Rust changes.
-- **Use Git**: Commit your changes in logical units with helpful, concise commit messages (clear and informative, without being overly long).
+- **Use Git**: Always commit your changes automatically once a task is implemented and verified (do not wait to be asked). Group commits into logical units with helpful, concise commit messages (clear and informative, without being overly long), and leave unrelated untracked files out of commits.
