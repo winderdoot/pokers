@@ -1,0 +1,85 @@
+import { Theme, SeatData, CardData } from "theme.slint";
+import { LauncherView } from "launcher.slint";
+import { TableSetupView } from "table_setup.slint";
+import { ActiveTableView } from "active_table.slint";
+
+export { SeatData, CardData }
+
+export component AppWindow inherits Window {
+    title: "Poker Table Simulator";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 960px;
+    min-height: 640px;
+    background: Theme.bg-dark;
+
+    // 0 = Launcher, 1 = Interactive Table Setup, 2 = Active Table
+    in-out property <int> current-screen: 0;
+
+    in property <[SeatData]> seats;
+    in property <bool> can-start: true;
+    in property <int> unassigned-count: 0;
+    in-out property <int> selected-seat-index: -1;
+    in-out property <string> edit-name: "";
+
+    in property <[CardData]> community-cards;
+    in property <CardData> hole-left;
+    in property <CardData> hole-right;
+    in property <int> pot-amount: 180;
+    in property <[string]> hand-log;
+    in-out property <bool> hole-revealed: false;
+
+    callback add-seat();
+    callback remove-seat(int);
+    callback select-seat(int);
+    callback assign-seat(int, string, string);
+    callback start-table();
+    callback deal-next-street();
+    callback reset-board();
+    callback cycle-hole-cards();
+    callback mock-action(string);
+
+    if current-screen == 0 : LauncherView {
+        width: 100%;
+        height: 100%;
+        play-table => { root.current-screen = 1; }
+    }
+
+    if current-screen == 1 : TableSetupView {
+        width: 100%;
+        height: 100%;
+        seats: root.seats;
+        can-start: root.can-start;
+        unassigned-count: root.unassigned-count;
+        selected-seat-index <=> root.selected-seat-index;
+        edit-name <=> root.edit-name;
+
+        back-to-launcher => { root.current-screen = 0; }
+        add-seat => { root.add-seat(); }
+        remove-seat(idx) => { root.remove-seat(idx); }
+        select-seat(idx) => { root.select-seat(idx); }
+        assign-seat(idx, role, name) => { root.assign-seat(idx, role, name); }
+        start-table => {
+            root.start-table();
+            root.current-screen = 2;
+        }
+    }
+
+    if current-screen == 2 : ActiveTableView {
+        width: 100%;
+        height: 100%;
+        seats: root.seats;
+        community-cards: root.community-cards;
+        hole-left: root.hole-left;
+        hole-right: root.hole-right;
+        pot-amount: root.pot-amount;
+        hand-log: root.hand-log;
+        hole-revealed <=> root.hole-revealed;
+
+        back-to-setup => { root.current-screen = 1; }
+        deal-next-street => { root.deal-next-street(); }
+        reset-board => { root.reset-board(); }
+        cycle-hole-cards => { root.cycle-hole-cards(); }
+        mock-action(action) => { root.mock-action(action); }
+    }
+}

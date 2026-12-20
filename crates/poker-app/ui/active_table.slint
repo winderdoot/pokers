@@ -1,0 +1,580 @@
+import { Slider } from "std-widgets.slint";
+import { Theme, SeatData, CardData } from "theme.slint";
+import { PlayingCard } from "playing_card.slint";
+
+component SmallToolbarButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 32px;
+    border-radius: 7px;
+    background: touch.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Text {
+            text: root.label;
+            color: Theme.text-secondary;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component PresetChipButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 26px;
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.surface-hover : Theme.bg-dark;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    Text {
+        text: root.label;
+        color: Theme.text-secondary;
+        font-size: 11px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ActiveTableView inherits Rectangle {
+    in property <[SeatData]> seats;
+    in property <[CardData]> community-cards;
+    in property <CardData> hole-left;
+    in property <CardData> hole-right;
+    in property <int> pot-amount: 180;
+    in property <[string]> hand-log;
+
+    in-out property <bool> hole-revealed: false;
+    in-out property <float> raise-amount: 120;
+    in property <float> min-raise: 40;
+    in property <float> max-raise: 1000;
+    in-out property <bool> log-modal-open: false;
+
+    callback back-to-setup();
+    callback deal-next-street();
+    callback reset-board();
+    callback cycle-hole-cards();
+    callback mock-action(string);
+
+    background: Theme.bg-dark;
+
+    // Top bar
+    top-bar := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 54px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+
+                SmallToolbarButton {
+                    label: "← Setup";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { root.back-to-setup(); }
+                }
+
+                Text {
+                    text: "Active Table — Animation Sandbox";
+                    color: Theme.text-primary;
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Sandbox animation triggers + Hand Log modal button
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                SmallToolbarButton {
+                    label: "Deal Next Street";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { root.deal-next-street(); }
+                }
+                SmallToolbarButton {
+                    label: "Reset Board";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { root.reset-board(); }
+                }
+                SmallToolbarButton {
+                    label: "Swap Hole Cards";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { root.cycle-hole-cards(); }
+                }
+                SmallToolbarButton {
+                    label: "Hand Log";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { root.log-modal-open = true; }
+                }
+            }
+        }
+    }
+
+    // Main table area
+    table-area := Rectangle {
+        x: 0px;
+        y: top-bar.height;
+        width: parent.width;
+        height: parent.height - top-bar.height;
+        background: transparent;
+
+        // Oval emerald felt poker table (shifted slightly up to leave generous space for bottom hand & action panel)
+        table-rail := Rectangle {
+            width: min(parent.width * 0.72, 860px);
+            height: min(parent.height * 0.58, 400px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2 - 42px;
+            border-radius: self.height / 2;
+            background: Theme.rail-outer;
+            border-width: 6px;
+            border-color: Theme.rail-inner;
+            drop-shadow-blur: 36px;
+            drop-shadow-color: #00000099;
+            drop-shadow-offset-y: 10px;
+
+            // Emerald felt
+            Rectangle {
+                x: 16px;
+                y: 16px;
+                width: parent.width - 32px;
+                height: parent.height - 32px;
+                border-radius: self.height / 2;
+                background: @radial-gradient(circle, Theme.felt-center 0%, Theme.felt-edge 100%);
+                border-width: 2px;
+                border-color: Theme.felt-line;
+
+                // Subtle inner betting ring
+                Rectangle {
+                    x: 24px;
+                    y: 22px;
+                    width: parent.width - 48px;
+                    height: parent.height - 44px;
+                    border-radius: self.height / 2;
+                    background: transparent;
+                    border-width: 1px;
+                    border-color: #ffffff14;
+                }
+
+                // Center: Pot + 5 community card slots
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 14px;
+
+                    // Pot pill
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 28px;
+                            border-radius: 14px;
+                            background: #00000055;
+                            border-width: 1px;
+                            border-color: #ffffff22;
+
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                Text {
+                                    text: "POT  $" + root.pot-amount;
+                                    color: Theme.text-primary;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    letter-spacing: 0.8px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    // 5 Community Cards
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 10px;
+
+                        for card in root.community-cards : Rectangle {
+                            width: 72px;
+                            height: 102px;
+                            border-radius: 8px;
+                            background: #00000024;
+                            border-width: 1px;
+                            border-color: #ffffff18;
+
+                            PlayingCard {
+                                width: 72px;
+                                height: 102px;
+                                rank: card.rank;
+                                suit: card.suit;
+                                suit-index: card.suit-index;
+                                face-up: card.face-up;
+                                y: card.dealt ? 0px : -28px;
+                                opacity: card.dealt ? 1.0 : 0.0;
+
+                                animate y { duration: 240ms; easing: ease-out; }
+                                animate opacity { duration: 200ms; easing: ease-out; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Seat badges placed around the oval
+        for seat in root.seats : Rectangle {
+            width: 142px;
+            height: 68px;
+            x: seat.x-frac * table-area.width - self.width / 2;
+            y: seat.y-frac * (table-area.height - 84px) - self.height / 2 + 8px;
+            border-radius: 12px;
+            background: Theme.surface-elevated;
+            border-width: seat.is-active ? 2px : 1.5px;
+            border-color: seat.is-active ? Theme.accent
+                        : seat.is-thinking ? Theme.accent-amber
+                        : Theme.border;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000080;
+            drop-shadow-offset-y: 4px;
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 2px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    spacing: 4px;
+
+                    Text {
+                        text: seat.name;
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+
+                    if seat.is-dealer : Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        border-radius: 9px;
+                        background: #f8fafc;
+                        Text {
+                            text: "D";
+                            color: #0f172a;
+                            font-size: 10px;
+                            font-weight: 900;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: "$" + seat.chips;
+                        color: Theme.accent;
+                        font-size: 12px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: seat.role-label;
+                        color: Theme.text-muted;
+                        font-size: 10px;
+                    }
+                }
+
+                if seat.status != "" : Text {
+                    text: seat.status;
+                    color: seat.is-thinking ? Theme.accent-amber : Theme.accent-blue;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+            }
+        }
+
+        // Bottom-Middle: Two fanned-out hidden player cards with hover grow/raise and click-to-flip
+        hand-dock := Rectangle {
+            property <bool> any-hovered: left-card.hovered || right-card.hovered;
+
+            width: 220px;
+            height: 156px;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 12px;
+            background: transparent;
+
+            // Subtle helper label below/behind cards
+            Text {
+                x: 0px;
+                y: parent.height - 18px;
+                width: parent.width;
+                text: root.hole-revealed ? "Click cards to hide" : "Hover to peek • Click to flip";
+                color: Theme.text-muted;
+                font-size: 11px;
+                horizontal-alignment: center;
+            }
+
+            left-card := PlayingCard {
+                width: 90px;
+                height: 126px;
+                x: 28px;
+                y: self.hovered ? -12px : (hand-dock.any-hovered ? 4px : 10px);
+                rank: root.hole-left.rank;
+                suit: root.hole-left.suit;
+                suit-index: root.hole-left.suit-index;
+                face-up: root.hole-revealed;
+                interactive: true;
+                card-rotation: self.hovered ? -10deg : -7deg;
+                card-scale: self.hovered ? 1.13 : (hand-dock.any-hovered ? 1.06 : 1.0);
+
+                animate y { duration: 160ms; easing: ease-out; }
+                clicked => { root.hole-revealed = !root.hole-revealed; }
+            }
+
+            right-card := PlayingCard {
+                width: 90px;
+                height: 126px;
+                x: 100px;
+                y: self.hovered ? -12px : (hand-dock.any-hovered ? 4px : 10px);
+                rank: root.hole-right.rank;
+                suit: root.hole-right.suit;
+                suit-index: root.hole-right.suit-index;
+                face-up: root.hole-revealed;
+                interactive: true;
+                card-rotation: self.hovered ? 10deg : 7deg;
+                card-scale: self.hovered ? 1.13 : (hand-dock.any-hovered ? 1.06 : 1.0);
+
+                animate y { duration: 160ms; easing: ease-out; }
+                clicked => { root.hole-revealed = !root.hole-revealed; }
+            }
+        }
+
+        // Bottom-Right: Compact Action Panel (Fold, Call, Raise + slider & presets)
+        action-panel := Rectangle {
+            width: 310px;
+            height: 136px;
+            x: parent.width - self.width - 20px;
+            y: parent.height - self.height - 16px;
+            border-radius: 12px;
+            background: Theme.surface;
+            border-width: 1.5px;
+            border-color: Theme.border;
+            drop-shadow-blur: 20px;
+            drop-shadow-color: #00000099;
+            drop-shadow-offset-y: 6px;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+
+                // Quick-bet presets + current raise amount
+                HorizontalLayout {
+                    spacing: 6px;
+
+                    PresetChipButton {
+                        label: "1/2 Pot";
+                        horizontal-stretch: 1;
+                        clicked => {
+                            root.raise-amount = max(root.min-raise, min(root.max-raise, round(root.pot-amount / 2)));
+                        }
+                    }
+                    PresetChipButton {
+                        label: "Pot";
+                        horizontal-stretch: 1;
+                        clicked => {
+                            root.raise-amount = max(root.min-raise, min(root.max-raise, root.pot-amount));
+                        }
+                    }
+                    PresetChipButton {
+                        label: "All-In";
+                        horizontal-stretch: 1;
+                        clicked => {
+                            root.raise-amount = root.max-raise;
+                        }
+                    }
+
+                    Text {
+                        text: "$" + round(root.raise-amount);
+                        color: Theme.accent;
+                        font-size: 13px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        min-width: 52px;
+                        horizontal-alignment: right;
+                    }
+                }
+
+                // Raise slider
+                Slider {
+                    minimum: root.min-raise;
+                    maximum: root.max-raise;
+                    value <=> root.raise-amount;
+                    height: 24px;
+                }
+
+                // Primary action buttons: Fold, Call, Raise
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    // Fold
+                    Rectangle {
+                        height: 40px;
+                        horizontal-stretch: 1;
+                        border-radius: 8px;
+                        background: fold-touch.has-hover ? Theme.danger-hover : Theme.danger;
+
+                        Text {
+                            text: "Fold";
+                            color: #ffffff;
+                            font-size: 13px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        fold-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.mock-action("Fold"); }
+                        }
+                    }
+
+                    // Call / Check
+                    Rectangle {
+                        height: 40px;
+                        horizontal-stretch: 1;
+                        border-radius: 8px;
+                        background: call-touch.has-hover ? Theme.accent-blue-hover : Theme.accent-blue;
+
+                        Text {
+                            text: "Call $40";
+                            color: #ffffff;
+                            font-size: 13px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        call-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.mock-action("Call $40"); }
+                        }
+                    }
+
+                    // Raise
+                    Rectangle {
+                        height: 40px;
+                        horizontal-stretch: 1.2;
+                        border-radius: 8px;
+                        background: raise-touch.has-hover ? Theme.accent-hover : Theme.accent;
+
+                        Text {
+                            text: "Raise $" + round(root.raise-amount);
+                            color: #052e16;
+                            font-size: 13px;
+                            font-weight: 800;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        raise-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.mock-action("Raise $" + round(root.raise-amount)); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Hand Log Modal Overlay
+    if root.log-modal-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #00000088;
+
+        TouchArea {
+            clicked => { root.log-modal-open = false; }
+        }
+
+        Rectangle {
+            width: 480px;
+            height: 420px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 14px;
+            background: Theme.surface;
+            border-width: 1.5px;
+            border-color: Theme.border;
+            drop-shadow-blur: 32px;
+            drop-shadow-color: #000000cc;
+
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: "Hand Action Log";
+                        color: Theme.text-primary;
+                        font-size: 17px;
+                        font-weight: 700;
+                    }
+                    SmallToolbarButton {
+                        label: "Close";
+                        clicked => { root.log-modal-open = false; }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 8px;
+                    background: Theme.bg-dark;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        alignment: start;
+
+                        for entry in root.hand-log : Text {
+                            text: entry;
+                            color: Theme.text-secondary;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

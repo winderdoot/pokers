@@ -1,0 +1,10 @@
+[workspace]
+members = [
+    "crates/poker-engine",
+    "crates/poker-app",
+]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"

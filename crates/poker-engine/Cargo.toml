@@ -1,0 +1,6 @@
+[package]
+name = "poker-engine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

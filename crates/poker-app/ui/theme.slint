@@ -1,0 +1,55 @@
+export global Theme {
+    out property <color> bg-dark: #0d1117;
+    out property <color> surface: #161b22;
+    out property <color> surface-elevated: #1f2630;
+    out property <color> surface-hover: #28313e;
+    out property <color> border: #30363d;
+    out property <color> border-subtle: #21262d;
+
+    out property <color> felt-center: #166534;
+    out property <color> felt-edge: #0a3b20;
+    out property <color> felt-line: #22c55e33;
+    out property <color> rail-outer: #1a1f27;
+    out property <color> rail-inner: #2c3440;
+
+    out property <color> accent: #22c55e;
+    out property <color> accent-hover: #16a34a;
+    out property <color> accent-blue: #3b82f6;
+    out property <color> accent-blue-hover: #2563eb;
+    out property <color> accent-amber: #f59e0b;
+    out property <color> danger: #ef4444;
+    out property <color> danger-hover: #dc2626;
+
+    out property <color> text-primary: #f0f6fc;
+    out property <color> text-secondary: #c9d1d9;
+    out property <color> text-muted: #8b949e;
+
+    // Four-color deck suit colors
+    out property <color> suit-spades: #18181b;
+    out property <color> suit-hearts: #dc2626;
+    out property <color> suit-diamonds: #2563eb;
+    out property <color> suit-clubs: #16a34a;
+}
+
+export struct SeatData {
+    id: int,
+    name: string,
+    role: string,         // "empty", "human", "bot-tight", "bot-aggro", "bot-random", "bot-llm"
+    role-label: string,
+    assigned: bool,
+    x-frac: float,        // 0.0..1.0 normalized position in table container
+    y-frac: float,
+    chips: int,
+    is-dealer: bool,
+    status: string,       // e.g. "Thinking...", "Raise 60", "Check", ""
+    is-thinking: bool,
+    is-active: bool,
+}
+
+export struct CardData {
+    rank: string,
+    suit: string,
+    suit-index: int,      // 0: spades, 1: hearts, 2: diamonds, 3: clubs
+    face-up: bool,
+    dealt: bool,
+}
