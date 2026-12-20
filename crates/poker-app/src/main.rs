@@ -1,3 +1,4 @@
+mod animations;
 mod models;
 mod screens;
 
@@ -8,6 +9,7 @@ use slint::ComponentHandle;
 
 use crate::models::seat::SeatRoster;
 use crate::screens::active_table::ActiveTableController;
+use crate::screens::animation_viewer::AnimationViewerController;
 use crate::screens::deck_viewer::DeckViewerController;
 use crate::screens::table_setup::TableSetupController;
 
@@ -20,6 +22,7 @@ fn main() -> Result<(), slint::PlatformError> {
     TableSetupController::new(roster.clone()).bind(&ui);
     ActiveTableController::new(roster).bind(&ui);
     DeckViewerController::new().bind(&ui);
+    AnimationViewerController::new().bind(&ui);
 
     ui.run()
 }

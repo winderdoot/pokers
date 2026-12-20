@@ -59,3 +59,21 @@ export struct CardData {
     face-up: bool,
     dealt: bool,
 }
+
+export struct AnimatedCardData {
+    rank: string,
+    suit: string,
+    suit-index: int,
+    face-up: bool,
+    x-px: float,          // offset in px from felt center
+    y-px: float,          // offset in px from felt center
+    rotation-deg: float,
+    scale: float,
+    opacity: float,
+}
+
+export struct AnimationItem {
+    id: string,
+    name: string,
+    description: string,
+}

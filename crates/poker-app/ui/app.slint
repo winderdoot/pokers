@@ -1,10 +1,11 @@
-import { Theme, SeatData, CardData } from "theme.slint";
+import { Theme, SeatData, CardData, AnimatedCardData, AnimationItem } from "theme.slint";
 import { LauncherView } from "launcher.slint";
 import { TableSetupView } from "table_setup.slint";
 import { ActiveTableView } from "active_table.slint";
 import { DeckViewerView } from "deck_viewer.slint";
+import { AnimationViewerView } from "animation_viewer.slint";
 
-export { SeatData, CardData }
+export { SeatData, CardData, AnimatedCardData, AnimationItem }
 
 export component AppWindow inherits Window {
     title: "Poker Table Simulator";
@@ -14,7 +15,7 @@ export component AppWindow inherits Window {
     min-height: 640px;
     background: Theme.bg-dark;
 
-    // 0 = Launcher, 1 = Interactive Table Setup, 2 = Active Table, 3 = Deck Viewer
+    // 0 = Launcher, 1 = Interactive Table Setup, 2 = Active Table, 3 = Deck Viewer, 4 = Animation Viewer
     in-out property <int> current-screen: 0;
 
     in property <[SeatData]> seats;
@@ -25,6 +26,11 @@ export component AppWindow inherits Window {
 
     in property <[CardData]> community-cards;
     in property <[CardData]> deck-cards;
+    in property <[AnimationItem]> animations;
+    in property <[AnimatedCardData]> animated-cards;
+    in-out property <int> selected-animation-index: 0;
+    in-out property <bool> animation-playing: false;
+    in-out property <float> animation-progress: 0.0;
     in property <CardData> hole-left;
     in property <CardData> hole-right;
     in property <int> pot-amount: 180;
@@ -42,12 +48,16 @@ export component AppWindow inherits Window {
     callback mock-action(string);
     callback toggle-deck-card(int);
     callback set-all-deck-cards(bool);
+    callback select-animation(int);
+    callback play-animation();
+    callback reset-animation();
 
     if current-screen == 0 : LauncherView {
         width: 100%;
         height: 100%;
         play-table => { root.current-screen = 1; }
         open-deck-viewer => { root.current-screen = 3; }
+        open-animation-viewer => { root.current-screen = 4; }
     }
 
     if current-screen == 1 : TableSetupView {
@@ -96,5 +106,23 @@ export component AppWindow inherits Window {
         back-to-launcher => { root.current-screen = 0; }
         toggle-card(idx) => { root.toggle-deck-card(idx); }
         set-all-face-up(face-up) => { root.set-all-deck-cards(face-up); }
+    }
+
+    if current-screen == 4 : AnimationViewerView {
+        width: 100%;
+        height: 100%;
+        animations: root.animations;
+        animated-cards: root.animated-cards;
+        selected-index: root.selected-animation-index;
+        is-playing: root.animation-playing;
+        progress: root.animation-progress;
+
+        back-to-launcher => {
+            root.reset-animation();
+            root.current-screen = 0;
+        }
+        select-animation(idx) => { root.select-animation(idx); }
+        play-animation => { root.play-animation(); }
+        reset-animation => { root.reset-animation(); }
     }
 }

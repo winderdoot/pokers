@@ -141,6 +141,7 @@ component FeltShowcase inherits Rectangle {
 export component LauncherView inherits Rectangle {
     callback play-table();
     callback open-deck-viewer();
+    callback open-animation-viewer();
 
     background: @linear-gradient(115deg, Theme.bg-room 0%, #0e141b 52%, #0a1410 100%);
 
@@ -233,51 +234,102 @@ export component LauncherView inherits Rectangle {
                 }
             }
 
-            // Secondary action: Deck Viewer
-            Rectangle {
-                height: 58px;
-                border-radius: 9px;
-                background: deck-touch.has-hover ? Theme.surface-elevated : #12171e;
-                border-width: 1px;
-                border-color: deck-touch.has-hover ? Theme.brass-muted : Theme.border-subtle;
-                animate background { duration: 120ms; }
-                animate border-color { duration: 120ms; }
+            // Secondary tools: Deck Viewer & Animation Viewer
+            VerticalLayout {
+                spacing: 10px;
 
-                HorizontalLayout {
-                    padding-left: 20px;
-                    padding-right: 20px;
-                    alignment: space-between;
+                Rectangle {
+                    height: 54px;
+                    border-radius: 9px;
+                    background: deck-touch.has-hover ? Theme.surface-elevated : #12171e;
+                    border-width: 1px;
+                    border-color: deck-touch.has-hover ? Theme.brass-muted : Theme.border-subtle;
+                    animate background { duration: 120ms; }
+                    animate border-color { duration: 120ms; }
 
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 2px;
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        alignment: space-between;
 
-                        Text {
-                            text: "Deck Viewer";
-                            color: Theme.text-primary;
-                            font-size: 15px;
-                            font-weight: 600;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: "Deck Viewer";
+                                color: Theme.text-primary;
+                                font-size: 14px;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                text: "Inspect and flip all 52 cards.";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                            }
                         }
 
                         Text {
-                            text: "Inspect and flip all 52 cards.";
-                            color: Theme.text-muted;
-                            font-size: 12px;
+                            text: "Open";
+                            color: deck-touch.has-hover ? Theme.brass : Theme.text-secondary;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
                         }
                     }
 
-                    Text {
-                        text: "Open";
-                        color: deck-touch.has-hover ? Theme.brass : Theme.text-secondary;
-                        font-size: 13px;
-                        font-weight: 600;
-                        vertical-alignment: center;
+                    deck-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-deck-viewer(); }
                     }
                 }
 
-                deck-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.open-deck-viewer(); }
+                Rectangle {
+                    height: 54px;
+                    border-radius: 9px;
+                    background: anim-touch.has-hover ? Theme.surface-elevated : #12171e;
+                    border-width: 1px;
+                    border-color: anim-touch.has-hover ? Theme.brass-muted : Theme.border-subtle;
+                    animate background { duration: 120ms; }
+                    animate border-color { duration: 120ms; }
+
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: "Animation Viewer";
+                                color: Theme.text-primary;
+                                font-size: 14px;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                text: "Preview deck and card animations.";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                            }
+                        }
+
+                        Text {
+                            text: "Open";
+                            color: anim-touch.has-hover ? Theme.brass : Theme.text-secondary;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    anim-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-animation-viewer(); }
+                    }
                 }
             }
 

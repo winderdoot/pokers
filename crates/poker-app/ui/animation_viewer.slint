@@ -1,0 +1,248 @@
+import { Theme, AnimatedCardData, AnimationItem } from "theme.slint";
+import { PlayingCard } from "playing_card.slint";
+import { PokerTableSurface } from "poker_table.slint";
+
+export component AnimationViewerView inherits Rectangle {
+    in property <[AnimationItem]> animations;
+    in property <[AnimatedCardData]> animated-cards;
+    in property <int> selected-index: 0;
+    in property <bool> is-playing: false;
+    in property <float> progress: 0.0;
+
+    callback back-to-launcher();
+    callback select-animation(int);
+    callback play-animation();
+    callback reset-animation();
+
+    background: Theme.bg-dark;
+
+    // Top bar
+    top-bar := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 54px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+
+                Rectangle {
+                    width: 110px;
+                    height: 32px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 7px;
+                    background: back-touch.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    animate background { duration: 120ms; }
+
+                    Text {
+                        text: "← Launcher";
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    back-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.back-to-launcher(); }
+                    }
+                }
+
+                Text {
+                    text: "Animation Viewer";
+                    color: Theme.text-primary;
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // Main split: left animation list sidebar + right poker table stage
+    HorizontalLayout {
+        x: 0px;
+        y: top-bar.height;
+        width: parent.width;
+        height: parent.height - top-bar.height;
+
+        // Left sidebar: prepared animations + playback controls
+        Rectangle {
+            width: 272px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 16px;
+                alignment: space-between;
+
+                VerticalLayout {
+                    spacing: 10px;
+
+                    Text {
+                        text: "Prepared Animations";
+                        color: Theme.text-secondary;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+
+                    for item[idx] in root.animations : Rectangle {
+                        property <bool> is-selected: idx == root.selected-index;
+
+                        border-radius: 8px;
+                        background: is-selected ? #22c55e1a
+                                  : (item-touch.has-hover ? Theme.surface-elevated : Theme.bg-dark);
+                        border-width: 1px;
+                        border-color: is-selected ? Theme.accent : Theme.border;
+                        animate background { duration: 120ms; }
+                        animate border-color { duration: 120ms; }
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 4px;
+
+                            Text {
+                                text: item.name;
+                                color: Theme.text-primary;
+                                font-size: 14px;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                text: item.description;
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        item-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select-animation(idx); }
+                        }
+                    }
+                }
+
+                // Bottom playback controls + progress bar
+                VerticalLayout {
+                    spacing: 10px;
+
+                    Rectangle {
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.bg-dark;
+                        clip: true;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: parent.width * root.progress;
+                            height: parent.height;
+                            border-radius: 2px;
+                            background: Theme.accent;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 38px;
+                            border-radius: 7px;
+                            background: play-touch.has-hover ? Theme.accent-hover : Theme.accent;
+                            animate background { duration: 120ms; }
+
+                            Text {
+                                text: root.is-playing ? "Replay" : "Play";
+                                color: #052010;
+                                font-size: 13px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            play-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.play-animation(); }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 74px;
+                            height: 38px;
+                            border-radius: 7px;
+                            background: reset-touch.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            animate background { duration: 120ms; }
+
+                            Text {
+                                text: "Reset";
+                                color: Theme.text-secondary;
+                                font-size: 13px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            reset-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.reset-animation(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right stage: reusable poker table surface with animated deck cards
+        stage := Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.bg-dark;
+
+            table := PokerTableSurface {
+                width: min(parent.width * 0.84, 860px);
+                height: min(parent.height * 0.68, 440px);
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+
+                // Animated cards positioned relative to the felt center
+                for card in root.animated-cards : Rectangle {
+                    width: 76px;
+                    height: 108px;
+                    x: (parent.width - self.width) / 2 + card.x-px * 1px;
+                    y: (parent.height - self.height) / 2 + card.y-px * 1px;
+                    background: transparent;
+                    opacity: card.opacity;
+                    transform-rotation: card.rotation-deg * 1deg;
+                    transform-scale: card.scale;
+
+                    PlayingCard {
+                        width: 76px;
+                        height: 108px;
+                        rank: card.rank;
+                        suit: card.suit;
+                        suit-index: card.suit-index;
+                        face-up: card.face-up;
+                        interactive: false;
+                    }
+                }
+            }
+        }
+    }
+}

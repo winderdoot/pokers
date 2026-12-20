@@ -1,0 +1,39 @@
+import { Theme } from "theme.slint";
+
+/// Reusable oval emerald-felt poker table shared across Table Setup, Active Table,
+/// and Animation Viewer. Child elements are placed directly on the inner felt surface.
+export component PokerTableSurface inherits Rectangle {
+    border-radius: self.height / 2;
+    background: Theme.rail-outer;
+    border-width: 6px;
+    border-color: Theme.rail-inner;
+    drop-shadow-blur: 36px;
+    drop-shadow-color: #00000099;
+    drop-shadow-offset-y: 10px;
+
+    // Emerald felt surface
+    felt := Rectangle {
+        x: 16px;
+        y: 16px;
+        width: parent.width - 32px;
+        height: parent.height - 32px;
+        border-radius: self.height / 2;
+        background: @radial-gradient(circle, Theme.felt-center 0%, Theme.felt-edge 100%);
+        border-width: 2px;
+        border-color: Theme.felt-line;
+
+        // Subtle inner betting ring
+        Rectangle {
+            x: 24px;
+            y: 22px;
+            width: parent.width - 48px;
+            height: parent.height - 44px;
+            border-radius: self.height / 2;
+            background: transparent;
+            border-width: 1px;
+            border-color: #ffffff14;
+        }
+
+        @children
+    }
+}

@@ -1,5 +1,6 @@
 import { LineEdit } from "std-widgets.slint";
 import { Theme, SeatData } from "theme.slint";
+import { PokerTableSurface } from "poker_table.slint";
 
 component RoleOptionButton inherits Rectangle {
     in property <string> label;
@@ -192,47 +193,17 @@ export component TableSetupView inherits Rectangle {
             clicked => { root.selected-seat-index = -1; }
         }
 
-        // Outer poker table rail
-        table-rail := Rectangle {
+        // Reusable oval emerald-felt poker table
+        table-rail := PokerTableSurface {
             width: min(parent.width * 0.72, 860px);
             height: min(parent.height * 0.64, 440px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            border-radius: self.height / 2;
-            background: Theme.rail-outer;
-            border-width: 6px;
-            border-color: Theme.rail-inner;
-            drop-shadow-blur: 36px;
-            drop-shadow-color: #00000099;
-            drop-shadow-offset-y: 10px;
 
-            // Emerald felt surface
-            Rectangle {
-                x: 16px;
-                y: 16px;
-                width: parent.width - 32px;
-                height: parent.height - 32px;
-                border-radius: self.height / 2;
-                background: @radial-gradient(circle, Theme.felt-center 0%, Theme.felt-edge 100%);
-                border-width: 2px;
-                border-color: Theme.felt-line;
-
-                // Inner subtle betting line
-                Rectangle {
-                    x: 24px;
-                    y: 22px;
-                    width: parent.width - 48px;
-                    height: parent.height - 44px;
-                    border-radius: self.height / 2;
-                    background: transparent;
-                    border-width: 1px;
-                    border-color: #ffffff14;
-                }
-
-                // Center table setup controls
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 12px;
+            // Center table setup controls
+            VerticalLayout {
+                alignment: center;
+                spacing: 12px;
 
                     Text {
                         text: "INTERACTIVE TABLE SETUP";
@@ -281,7 +252,6 @@ export component TableSetupView inherits Rectangle {
                         font-size: 12px;
                         horizontal-alignment: center;
                     }
-                }
             }
         }
 

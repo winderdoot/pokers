@@ -1,0 +1,110 @@
+pub mod riffle_shuffle;
+
+use crate::AnimatedCardData;
+use crate::models::card::{RANKS, suit_symbol};
+use slint::SharedString;
+
+/// Per-card spatial and visual transform sampled at a point in time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CardTransform {
+    pub x: f32,
+    pub y: f32,
+    pub rotation_deg: f32,
+    pub scale: f32,
+    pub opacity: f32,
+    pub face_up: bool,
+}
+
+impl Default for CardTransform {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            rotation_deg: 0.0,
+            scale: 1.0,
+            opacity: 1.0,
+            face_up: false,
+        }
+    }
+}
+
+/// Reusable, deterministic card animation contract.
+///
+/// Implement this trait in a submodule of `animations/` to add new deck or card
+/// choreographies that can be previewed in the Animation Viewer and reused on
+/// the Active Table later.
+pub trait CardAnimation {
+    fn id(&self) -> &'static str;
+    fn name(&self) -> &'static str;
+    fn description(&self) -> &'static str;
+    fn duration_secs(&self) -> f32;
+    fn card_count(&self) -> usize;
+    fn sample(&self, card_index: usize, elapsed_secs: f32) -> CardTransform;
+}
+
+/// Returns the catalog of prepared animations available to the Animation Viewer.
+pub fn catalog() -> Vec<Box<dyn CardAnimation>> {
+    vec![Box::new(riffle_shuffle::RiffleShuffleAnimation::new())]
+}
+
+/// Samples all cards of an animation at `elapsed_secs` into Slint `AnimatedCardData`.
+pub fn sample_frame(animation: &dyn CardAnimation, elapsed_secs: f32) -> Vec<AnimatedCardData> {
+    let count = animation.card_count();
+    let mut out = Vec::with_capacity(count);
+    for idx in 0..count {
+        let suit_index = (idx / 13) as i32 % 4;
+        let rank = RANKS[idx % RANKS.len()];
+        let tr = animation.sample(idx, elapsed_secs);
+        out.push(AnimatedCardData {
+            rank: SharedString::from(rank),
+            suit: SharedString::from(suit_symbol(suit_index)),
+            suit_index,
+            face_up: tr.face_up,
+            x_px: tr.x,
+            y_px: tr.y,
+            rotation_deg: tr.rotation_deg,
+            scale: tr.scale,
+            opacity: tr.opacity,
+        });
+    }
+    out
+}
+
+/// Shared easing & timeline helpers for building modular card animations.
+pub mod easing {
+    pub fn clamp01(t: f32) -> f32 {
+        t.clamp(0.0, 1.0)
+    }
+
+    pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
+        a + (b - a) * t
+    }
+
+    pub fn ease_in_out_cubic(t: f32) -> f32 {
+        let t = clamp01(t);
+        if t < 0.5 {
+            4.0 * t * t * t
+        } else {
+            1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+        }
+    }
+
+    pub fn ease_out_cubic(t: f32) -> f32 {
+        let t = clamp01(t);
+        1.0 - (1.0 - t).powi(3)
+    }
+
+    /// Maps `elapsed` into `[0.0, 1.0]` over the window `[start, end]`.
+    pub fn segment(elapsed: f32, start: f32, end: f32) -> f32 {
+        if end <= start {
+            return if elapsed >= end { 1.0 } else { 0.0 };
+        }
+        clamp01((elapsed - start) / (end - start))
+    }
+
+    /// Smooth arch peaking at `1.0` at `t = 0.5` and returning to `0.0` at `0.0` and `1.0`.
+    pub fn arch(t: f32) -> f32 {
+        let t = clamp01(t);
+        (t * std::f32::consts::PI).sin()
+    }
+}
