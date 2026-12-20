@@ -1,144 +1,329 @@
 import { Theme } from "theme.slint";
+import { PlayingCard } from "playing_card.slint";
 
-component ModeCard inherits Rectangle {
-    in property <string> title;
-    in property <string> description;
-    in property <string> badge;
-    in property <bool> enabled: true;
-    callback clicked();
+component FeltShowcase inherits Rectangle {
+    in-out property <bool> card-spades-up: true;
+    in-out property <bool> card-hearts-up: true;
+    in-out property <bool> card-diamonds-up: true;
+    in-out property <bool> card-clubs-up: true;
 
-    width: 340px;
-    height: 220px;
-    border-radius: 14px;
-    background: !enabled ? Theme.surface : (touch.has-hover ? Theme.surface-elevated : Theme.surface);
-    border-width: 1.5px;
-    border-color: !enabled ? Theme.border-subtle : (touch.has-hover ? Theme.accent : Theme.border);
-    opacity: enabled ? 1.0 : 0.55;
+    background: transparent;
 
-    animate background { duration: 150ms; }
-    animate border-color { duration: 150ms; }
+    // Centered stadium/oval table frame that scales proportionally with the right pane
+    table-rail := Rectangle {
+        property <length> box-w: min(parent.width, 580px);
+        property <length> box-h: min(parent.height, 440px);
 
-    VerticalLayout {
-        padding: 24px;
-        spacing: 12px;
-        alignment: space-between;
+        width: box-w;
+        height: box-h;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: min(self.width, self.height) * 0.42;
+        background: @linear-gradient(155deg, #232a35 0%, #141920 55%, #0c1015 100%);
+        border-width: 1.5px;
+        border-color: #323c4a;
+        drop-shadow-blur: 42px;
+        drop-shadow-color: #00000099;
+        drop-shadow-offset-y: 16px;
 
-        VerticalLayout {
-            spacing: 10px;
+        // Inner felt baize surface
+        felt := Rectangle {
+            x: 16px;
+            y: 16px;
+            width: parent.width - 32px;
+            height: parent.height - 32px;
+            border-radius: min(self.width, self.height) * 0.40;
+            background: @radial-gradient(circle, #196d3c 0%, #104a29 58%, Theme.felt-deep 100%);
+            border-width: 1.5px;
+            border-color: Theme.brass-subtle;
+            clip: true;
 
-            HorizontalLayout {
-                alignment: space-between;
+            // Classic brass-inlay betting line
+            Rectangle {
+                x: 22px;
+                y: 22px;
+                width: parent.width - 44px;
+                height: parent.height - 44px;
+                border-radius: min(self.width, self.height) * 0.38;
+                background: transparent;
+                border-width: 1px;
+                border-color: Theme.brass-subtle;
+            }
+
+            // Interactive card fan centered on the felt
+            property <length> cx: self.width / 2;
+            property <length> cy: self.height / 2;
+
+            c0 := PlayingCard {
+                rank: "A";
+                suit: "♠";
+                suit-index: 0;
+                face-up: root.card-spades-up;
+                interactive: true;
+                x: felt.cx - 126px;
+                y: self.hovered ? felt.cy - 66px : felt.cy - 50px;
+                card-rotation: -14deg;
+                card-scale: self.hovered ? 1.12 : 1.04;
+                animate y { duration: 160ms; easing: ease-out; }
+                clicked => { root.card-spades-up = !root.card-spades-up; }
+            }
+
+            c1 := PlayingCard {
+                rank: "K";
+                suit: "♥";
+                suit-index: 1;
+                face-up: root.card-hearts-up;
+                interactive: true;
+                x: felt.cx - 70px;
+                y: self.hovered ? felt.cy - 80px : felt.cy - 64px;
+                card-rotation: -5deg;
+                card-scale: self.hovered ? 1.12 : 1.04;
+                animate y { duration: 160ms; easing: ease-out; }
+                clicked => { root.card-hearts-up = !root.card-hearts-up; }
+            }
+
+            c2 := PlayingCard {
+                rank: "Q";
+                suit: "♦";
+                suit-index: 2;
+                face-up: root.card-diamonds-up;
+                interactive: true;
+                x: felt.cx - 14px;
+                y: self.hovered ? felt.cy - 80px : felt.cy - 64px;
+                card-rotation: 5deg;
+                card-scale: self.hovered ? 1.12 : 1.04;
+                animate y { duration: 160ms; easing: ease-out; }
+                clicked => { root.card-diamonds-up = !root.card-diamonds-up; }
+            }
+
+            c3 := PlayingCard {
+                rank: "J";
+                suit: "♣";
+                suit-index: 3;
+                face-up: root.card-clubs-up;
+                interactive: true;
+                x: felt.cx + 42px;
+                y: self.hovered ? felt.cy - 66px : felt.cy - 50px;
+                card-rotation: 14deg;
+                card-scale: self.hovered ? 1.12 : 1.04;
+                animate y { duration: 160ms; easing: ease-out; }
+                clicked => { root.card-clubs-up = !root.card-clubs-up; }
+            }
+
+            // Ivory & brass dealer puck
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 17px;
+                x: felt.cx + 110px;
+                y: felt.cy + 78px;
+                background: #f3ede2;
+                border-width: 2px;
+                border-color: Theme.brass;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: #00000066;
+                drop-shadow-offset-y: 3px;
 
                 Text {
-                    text: root.title;
-                    color: Theme.text-primary;
-                    font-size: 22px;
+                    text: "D";
+                    font-family: "Georgia";
+                    font-size: 15px;
                     font-weight: 700;
-                }
-
-                Rectangle {
-                    height: 24px;
-                    border-radius: 12px;
-                    background: root.enabled ? #22c55e22 : #8b949e22;
-                    border-width: 1px;
-                    border-color: root.enabled ? #22c55e66 : #8b949e44;
-
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        Text {
-                            text: root.badge;
-                            color: root.enabled ? Theme.accent : Theme.text-muted;
-                            font-size: 11px;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                    }
+                    color: #161b22;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
-
-            Text {
-                text: root.description;
-                color: Theme.text-muted;
-                font-size: 14px;
-                wrap: word-wrap;
-            }
         }
-
-        HorizontalLayout {
-            alignment: end;
-            Text {
-                text: root.enabled ? "Open Table Setup →" : "Deferred for later";
-                color: root.enabled ? Theme.accent : Theme.text-muted;
-                font-size: 14px;
-                font-weight: 600;
-            }
-        }
-    }
-
-    touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => { root.clicked(); }
     }
 }
 
 export component LauncherView inherits Rectangle {
     callback play-table();
+    callback open-deck-viewer();
 
-    background: Theme.bg-dark;
+    background: @linear-gradient(115deg, Theme.bg-room 0%, #0e141b 52%, #0a1410 100%);
 
-    VerticalLayout {
-        alignment: center;
-        spacing: 40px;
-        padding: 40px;
+    HorizontalLayout {
+        padding-left: 64px;
+        padding-right: 64px;
+        padding-top: 48px;
+        padding-bottom: 48px;
+        spacing: 56px;
 
+        // Left column: editorial title, primary action, and secondary tools
         VerticalLayout {
-            spacing: 10px;
+            horizontal-stretch: 1;
+            min-width: 360px;
+            max-width: 470px;
             alignment: center;
+            spacing: 28px;
 
-            Text {
-                text: "♠ ♥ ♦ ♣";
-                color: Theme.accent;
-                font-size: 22px;
-                horizontal-alignment: center;
-                letter-spacing: 6px;
+            // Title & intro
+            VerticalLayout {
+                spacing: 10px;
+
+                Text {
+                    text: "Poker Table\nSimulator";
+                    font-family: "Georgia";
+                    color: Theme.text-primary;
+                    font-size: 46px;
+                    font-weight: 700;
+                    letter-spacing: -0.5px;
+                }
+
+                Text {
+                    text: "Local tables and bot simulations in Rust.";
+                    color: Theme.text-muted;
+                    font-size: 15px;
+                    wrap: word-wrap;
+                }
             }
 
-            Text {
-                text: "Poker Table Simulator";
-                color: Theme.text-primary;
-                font-size: 38px;
-                font-weight: 800;
-                horizontal-alignment: center;
+            // Primary mode: Play a Table
+            Rectangle {
+                border-radius: 10px;
+                background: #131921;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 16px;
+
+                    VerticalLayout {
+                        spacing: 6px;
+
+                        Text {
+                            text: "Play a Table";
+                            color: Theme.text-primary;
+                            font-size: 20px;
+                            font-weight: 700;
+                        }
+
+                        Text {
+                            text: "Seat 2 to 9 players and bots around the felt.";
+                            color: Theme.text-secondary;
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    // Primary CTA button
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 7px;
+                        background: cta-touch.has-hover ? Theme.accent-hover : Theme.accent;
+                        animate background { duration: 120ms; }
+
+                        Text {
+                            text: "Open Table Setup";
+                            color: #052010;
+                            font-size: 14px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+
+                        cta-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.play-table(); }
+                        }
+                    }
+                }
             }
 
-            Text {
-                text: "Pure-Rust interactive poker table & bot simulation workbench";
-                color: Theme.text-muted;
-                font-size: 15px;
-                horizontal-alignment: center;
+            // Secondary action: Deck Viewer
+            Rectangle {
+                height: 58px;
+                border-radius: 9px;
+                background: deck-touch.has-hover ? Theme.surface-elevated : #12171e;
+                border-width: 1px;
+                border-color: deck-touch.has-hover ? Theme.brass-muted : Theme.border-subtle;
+                animate background { duration: 120ms; }
+                animate border-color { duration: 120ms; }
+
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    alignment: space-between;
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+
+                        Text {
+                            text: "Deck Viewer";
+                            color: Theme.text-primary;
+                            font-size: 15px;
+                            font-weight: 600;
+                        }
+
+                        Text {
+                            text: "Inspect and flip all 52 cards.";
+                            color: Theme.text-muted;
+                            font-size: 12px;
+                        }
+                    }
+
+                    Text {
+                        text: "Open";
+                        color: deck-touch.has-hover ? Theme.brass : Theme.text-secondary;
+                        font-size: 13px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+
+                deck-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open-deck-viewer(); }
+                }
+            }
+
+            // Hairline separator
+            Rectangle {
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            // Upcoming mode: Run Simulation (restrained, unboxed)
+            VerticalLayout {
+                spacing: 4px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+
+                    Text {
+                        text: "Run Simulation";
+                        color: Theme.text-secondary;
+                        font-size: 15px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: "In development";
+                        color: Theme.brass-muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: "Multi-table bot benchmarks and analytics.";
+                    color: Theme.text-muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
             }
         }
 
-        HorizontalLayout {
-            alignment: center;
-            spacing: 24px;
-
-            ModeCard {
-                title: "Play a Table";
-                badge: "Prototype";
-                description: "Configure seats directly around the poker table with local players and custom or LLM bots, then jump into the active table.";
-                enabled: true;
-                clicked => { root.play-table(); }
-            }
-
-            ModeCard {
-                title: "Run Simulation";
-                badge: "Coming Soon";
-                description: "Run large-scale bot-only multi-table simulations and inspect performance charts and poker statistics.";
-                enabled: false;
-            }
+        // Right column: live tactile felt centerpiece
+        FeltShowcase {
+            horizontal-stretch: 1.25;
+            min-width: 400px;
         }
     }
 }

@@ -2,6 +2,7 @@ import { Theme, SeatData, CardData } from "theme.slint";
 import { LauncherView } from "launcher.slint";
 import { TableSetupView } from "table_setup.slint";
 import { ActiveTableView } from "active_table.slint";
+import { DeckViewerView } from "deck_viewer.slint";
 
 export { SeatData, CardData }
 
@@ -13,7 +14,7 @@ export component AppWindow inherits Window {
     min-height: 640px;
     background: Theme.bg-dark;
 
-    // 0 = Launcher, 1 = Interactive Table Setup, 2 = Active Table
+    // 0 = Launcher, 1 = Interactive Table Setup, 2 = Active Table, 3 = Deck Viewer
     in-out property <int> current-screen: 0;
 
     in property <[SeatData]> seats;
@@ -23,6 +24,7 @@ export component AppWindow inherits Window {
     in-out property <string> edit-name: "";
 
     in property <[CardData]> community-cards;
+    in property <[CardData]> deck-cards;
     in property <CardData> hole-left;
     in property <CardData> hole-right;
     in property <int> pot-amount: 180;
@@ -38,11 +40,14 @@ export component AppWindow inherits Window {
     callback reset-board();
     callback cycle-hole-cards();
     callback mock-action(string);
+    callback toggle-deck-card(int);
+    callback set-all-deck-cards(bool);
 
     if current-screen == 0 : LauncherView {
         width: 100%;
         height: 100%;
         play-table => { root.current-screen = 1; }
+        open-deck-viewer => { root.current-screen = 3; }
     }
 
     if current-screen == 1 : TableSetupView {
@@ -81,5 +86,15 @@ export component AppWindow inherits Window {
         reset-board => { root.reset-board(); }
         cycle-hole-cards => { root.cycle-hole-cards(); }
         mock-action(action) => { root.mock-action(action); }
+    }
+
+    if current-screen == 3 : DeckViewerView {
+        width: 100%;
+        height: 100%;
+        deck-cards: root.deck-cards;
+
+        back-to-launcher => { root.current-screen = 0; }
+        toggle-card(idx) => { root.toggle-deck-card(idx); }
+        set-all-face-up(face-up) => { root.set-all-deck-cards(face-up); }
     }
 }

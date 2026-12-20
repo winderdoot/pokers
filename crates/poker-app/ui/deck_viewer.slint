@@ -1,0 +1,173 @@
+import { Theme, CardData } from "theme.slint";
+import { PlayingCard } from "playing_card.slint";
+
+export component DeckViewerView inherits Rectangle {
+    in property <[CardData]> deck-cards;
+
+    callback back-to-launcher();
+    callback toggle-card(int);
+    callback set-all-face-up(bool);
+
+    background: @radial-gradient(circle, #196d3c 0%, #104a29 58%, Theme.felt-deep 100%);
+
+    // Top bar
+    top-bar := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 58px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: start;
+
+                // Back button
+                Rectangle {
+                    width: 110px;
+                    height: 34px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 7px;
+                    background: back-touch.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    animate background { duration: 120ms; }
+
+                    Text {
+                        text: "← Launcher";
+                        color: Theme.text-secondary;
+                        font-size: 13px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    back-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.back-to-launcher(); }
+                    }
+                }
+
+                Text {
+                    text: "Deck Viewer";
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Quick flip all controls
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                Rectangle {
+                    width: 92px;
+                    height: 32px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 7px;
+                    background: show-touch.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    animate background { duration: 120ms; }
+
+                    Text {
+                        text: "Show All";
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    show-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.set-all-face-up(true); }
+                    }
+                }
+
+                Rectangle {
+                    width: 92px;
+                    height: 32px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 7px;
+                    background: hide-touch.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    animate background { duration: 120ms; }
+
+                    Text {
+                        text: "Hide All";
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    hide-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.set-all-face-up(false); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Scrollable 4x13 deck grid (13 cards per suit row, sorted 2..A)
+    Flickable {
+        x: 0px;
+        y: top-bar.height;
+        width: parent.width;
+        height: parent.height - top-bar.height;
+        content-width: max(self.width, 1212px);
+        content-height: max(self.height, 600px);
+
+        Rectangle {
+            width: parent.content-width;
+            height: parent.content-height;
+            background: transparent;
+
+            // Grid container centered inside the viewport
+            grid := Rectangle {
+                property <length> card-w: 84px;
+                property <length> card-h: 118px;
+                property <length> col-gap: 6px;
+                property <length> row-gap: 18px;
+
+                width: 13 * card-w + 12 * col-gap;
+                height: 4 * card-h + 3 * row-gap;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                background: transparent;
+
+                for card[idx] in root.deck-cards : PlayingCard {
+                    property <int> grid-col: mod(idx, 13);
+                    property <int> grid-row: floor(idx / 13);
+
+                    rank: card.rank;
+                    suit: card.suit;
+                    suit-index: card.suit-index;
+                    face-up: card.face-up;
+                    interactive: true;
+                    x: grid-col * (grid.card-w + grid.col-gap);
+                    y: self.hovered
+                        ? grid-row * (grid.card-h + grid.row-gap) - 6px
+                        : grid-row * (grid.card-h + grid.row-gap);
+                    card-scale: self.hovered ? 1.05 : 1.0;
+
+                    animate y { duration: 140ms; easing: ease-out; }
+                    clicked => { root.toggle-card(idx); }
+                }
+            }
+        }
+    }
+}
