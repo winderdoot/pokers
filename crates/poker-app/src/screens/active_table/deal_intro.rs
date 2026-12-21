@@ -468,10 +468,10 @@ impl BoardRevealSequencer {
                 item.launch_time + BOARD_CARD_FLIGHT_SECS,
             );
             let eased = ease_out_cubic(t);
-            let face_up = t >= 0.32;
+            // Stay face-down during flight so the board slot performs a single clean flip on landing.
             out.push(BoardRevealCardData {
                 slot_index: item.slot_index as i32,
-                card: card_to_slint(item.card, face_up, true),
+                card: card_to_slint(item.card, false, true),
                 progress: eased,
                 arc_lift: arch(eased),
                 rotation_deg: lerp(-12.0, 0.0, eased),
@@ -627,10 +627,10 @@ mod tests {
         assert_eq!(early.len(), 1);
         assert!(!early[0].card.face_up);
 
-        // Past flip point: card 0 flips face-up mid-flight.
+        // Mid-flight: card stays face-down until it lands on the slot (which flips it once).
         rev.tick(0.20);
         let mid = rev.flying_cards();
-        assert!(mid[0].card.face_up);
+        assert!(!mid[0].card.face_up);
 
         // Finish all 3 cards.
         let (still_running, changed) = rev.tick(2.0);
