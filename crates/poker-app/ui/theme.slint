@@ -43,8 +43,8 @@ export struct SeatData {
     role: string,         // "empty", "human", "bot-tight", "bot-aggro", "bot-random", "bot-llm"
     role-label: string,
     assigned: bool,
-    x-frac: float,        // 0.0..1.0 normalized position in table container
-    y-frac: float,
+    orbit-x: float,       // -1.0..1.0 unit-circle cosine around table center
+    orbit-y: float,       // -1.0..1.0 unit-circle sine around table center
     chips: int,
     is-dealer: bool,
     status: string,       // e.g. "Thinking...", "Raise 60", "Check", ""

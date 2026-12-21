@@ -46,7 +46,7 @@ impl SeatRole {
             Self::Empty => "Unassigned",
             Self::Human => "Local Player",
             Self::BotTight => "Tight Bot",
-            Self::BotAggro => "Aggro Bot",
+            Self::BotAggro => "Aggressive Bot",
             Self::BotRandom => "Random Bot",
             Self::BotLlm => "LLM Bot",
         }
@@ -204,15 +204,15 @@ impl SeatRoster {
             .iter()
             .enumerate()
             .map(|(i, s)| {
-                let (x_frac, y_frac) = seat_position(i, count);
+                let (orbit_x, orbit_y) = seat_orbit(i, count);
                 SeatData {
                     id: s.id,
                     name: SharedString::from(s.name.as_str()),
                     role: SharedString::from(s.role.as_slint_str()),
                     role_label: SharedString::from(s.role.label()),
                     assigned: s.assigned,
-                    x_frac,
-                    y_frac,
+                    orbit_x,
+                    orbit_y,
                     chips: s.chips,
                     is_dealer: s.is_dealer,
                     status: SharedString::from(s.status.as_str()),
@@ -231,15 +231,11 @@ impl SeatRoster {
     }
 }
 
-/// Computes evenly distributed normalized `(x, y)` coordinates around the oval table.
+/// Computes unit-circle `(cos, sin)` coordinates around the oval table.
 /// Seat 0 starts at the bottom-center (6 o'clock) and seats proceed clockwise.
-pub fn seat_position(index: usize, count: usize) -> (f32, f32) {
+pub fn seat_orbit(index: usize, count: usize) -> (f32, f32) {
     let angle = PI / 2.0 + (2.0 * PI * index as f32) / (count.max(1) as f32);
-    let rx = 0.40_f32;
-    let ry = 0.37_f32;
-    let x = 0.5 + rx * angle.cos();
-    let y = 0.5 + ry * angle.sin();
-    (x, y)
+    (angle.cos(), angle.sin())
 }
 
 #[cfg(test)]

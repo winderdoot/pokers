@@ -1,30 +1,33 @@
 import { LineEdit } from "std-widgets.slint";
 import { Theme, SeatData } from "theme.slint";
 import { PokerTableSurface } from "poker_table.slint";
+import { RoleIcon, CloseIcon, SeatAvatar } from "seat_icons.slint";
 
 component RoleOptionButton inherits Rectangle {
     in property <string> label;
+    in property <string> role;
+    in property <color> role-color: Theme.accent;
     in property <bool> selected: false;
-    in property <color> dot-color: Theme.accent;
     callback clicked();
 
-    height: 32px;
-    border-radius: 6px;
+    height: 36px;
+    border-radius: 7px;
     background: selected ? #22c55e22 : (touch.has-hover ? Theme.surface-hover : Theme.bg-dark);
     border-width: 1px;
     border-color: selected ? Theme.accent : Theme.border;
+    animate background { duration: 110ms; }
+    animate border-color { duration: 110ms; }
 
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
-        spacing: 8px;
+        spacing: 10px;
         alignment: start;
 
-        Rectangle {
-            width: 8px;
-            height: 8px;
-            border-radius: 4px;
-            background: root.dot-color;
+        RoleIcon {
+            role: root.role;
+            icon-color: root.role-color;
+            icon-size: 18px;
             y: (parent.height - self.height) / 2;
         }
 
@@ -88,6 +91,7 @@ export component TableSetupView inherits Rectangle {
                     background: back-touch.has-hover ? Theme.surface-hover : Theme.surface-elevated;
                     border-width: 1px;
                     border-color: Theme.border;
+                    animate background { duration: 120ms; }
 
                     Text {
                         text: "← Launcher";
@@ -150,16 +154,17 @@ export component TableSetupView inherits Rectangle {
 
                 // Start Table button
                 Rectangle {
-                    width: 140px;
+                    width: 132px;
                     height: 36px;
                     y: (parent.height - self.height) / 2;
                     border-radius: 8px;
                     background: !root.can-start ? Theme.surface-elevated
                               : (start-touch.has-hover ? Theme.accent-hover : Theme.accent);
                     opacity: root.can-start ? 1.0 : 0.5;
+                    animate background { duration: 120ms; }
 
                     Text {
-                        text: "Start Table →";
+                        text: "Start Table";
                         color: root.can-start ? #052e16 : Theme.text-muted;
                         font-size: 14px;
                         font-weight: 700;
@@ -195,112 +200,128 @@ export component TableSetupView inherits Rectangle {
 
         // Reusable oval emerald-felt poker table
         table-rail := PokerTableSurface {
-            width: min(parent.width * 0.72, 860px);
-            height: min(parent.height * 0.64, 440px);
+            width: min(parent.width * 0.68, 820px);
+            height: min(parent.height * 0.56, 390px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
 
-            // Center table setup controls
-            VerticalLayout {
-                alignment: center;
-                spacing: 12px;
+            // Center icon button: "+" paired with empty-seat person silhouette
+            Rectangle {
+                width: 82px;
+                height: 48px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 24px;
+                background: root.seats.length >= 9 ? #00000033
+                          : (add-touch.has-hover ? #22c55e33 : #00000048);
+                border-width: 1.5px;
+                border-color: root.seats.length >= 9 ? #ffffff22 : Theme.accent;
+                opacity: root.seats.length >= 9 ? 0.45 : 1.0;
+                animate background { duration: 120ms; }
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 4px;
 
                     Text {
-                        text: "INTERACTIVE TABLE SETUP";
-                        color: #ffffff44;
-                        font-size: 12px;
+                        text: "+";
+                        color: root.seats.length >= 9 ? Theme.text-muted : Theme.accent;
+                        font-size: 22px;
                         font-weight: 700;
-                        letter-spacing: 2px;
-                        horizontal-alignment: center;
+                        vertical-alignment: center;
                     }
 
-                    HorizontalLayout {
-                        alignment: center;
-
-                        Rectangle {
-                            width: 170px;
-                            height: 42px;
-                            border-radius: 21px;
-                            background: root.seats.length >= 9 ? #00000033
-                                      : (add-touch.has-hover ? #22c55e38 : #00000044);
-                            border-width: 1.5px;
-                            border-color: root.seats.length >= 9 ? #ffffff22 : Theme.accent;
-
-                            Text {
-                                text: root.seats.length >= 9 ? "Max 9 Seats Reached" : "+ Add Empty Seat";
-                                color: root.seats.length >= 9 ? Theme.text-muted : Theme.text-primary;
-                                font-size: 13px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-
-                            add-touch := TouchArea {
-                                enabled: root.seats.length < 9;
-                                mouse-cursor: root.seats.length < 9 ? pointer : default;
-                                clicked => {
-                                    root.selected-seat-index = -1;
-                                    root.add-seat();
-                                }
-                            }
-                        }
+                    RoleIcon {
+                        role: "empty";
+                        icon-color: root.seats.length >= 9 ? Theme.text-muted : Theme.text-primary;
+                        icon-size: 24px;
+                        y: (parent.height - self.height) / 2;
                     }
+                }
 
-                    Text {
-                        text: "Click any seat around the table to assign a local player or bot";
-                        color: #ffffff66;
-                        font-size: 12px;
-                        horizontal-alignment: center;
+                add-touch := TouchArea {
+                    enabled: root.seats.length < 9;
+                    mouse-cursor: root.seats.length < 9 ? pointer : default;
+                    clicked => {
+                        root.selected-seat-index = -1;
+                        root.add-seat();
                     }
+                }
             }
         }
 
-        // Dynamic seats positioned evenly around the oval
-        for seat[idx] in root.seats : Rectangle {
-            width: 144px;
-            height: 64px;
-            x: seat.x-frac * canvas.width - self.width / 2;
-            y: seat.y-frac * canvas.height - self.height / 2;
-            border-radius: 12px;
-            background: !seat.assigned
-                ? (seat-touch.has-hover ? #22c55e28 : #161b22dd)
-                : (idx == root.selected-seat-index ? Theme.surface-hover : Theme.surface-elevated);
-            border-width: idx == root.selected-seat-index ? 2px : 1.5px;
-            border-color: idx == root.selected-seat-index ? Theme.accent
-                        : !seat.assigned ? #22c55e88
-                        : seat.role == "human" ? Theme.accent-blue
-                        : seat.role == "bot-llm" ? Theme.accent-amber
-                        : Theme.border;
-            drop-shadow-blur: 14px;
-            drop-shadow-color: #00000080;
-            drop-shadow-offset-y: 4px;
+        // Anchor coordinates glued directly to table-rail so resizing is instant and fullscreen stays tight
+        property <length> table-cx: table-rail.x + table-rail.width / 2;
+        property <length> table-cy: table-rail.y + table-rail.height / 2;
+        property <length> orbit-rx: table-rail.width / 2 + 56px;
+        property <length> orbit-ry: table-rail.height / 2 + 56px;
 
-            animate x { duration: 280ms; easing: ease-out; }
-            animate y { duration: 280ms; easing: ease-out; }
+        // Dynamic circular seats positioned evenly around the table perimeter
+        for seat[idx] in root.seats : Rectangle {
+            // Animate only the unit-circle orbit factors (add/remove glide), keeping window resize instant!
+            property <float> anim-ox: seat.orbit-x;
+            property <float> anim-oy: seat.orbit-y;
+            animate anim-ox { duration: 240ms; easing: ease-out; }
+            animate anim-oy { duration: 240ms; easing: ease-out; }
+
+            width: 120px;
+            height: 98px;
+            x: canvas.table-cx + anim-ox * canvas.orbit-rx - self.width / 2;
+            y: canvas.table-cy + anim-oy * canvas.orbit-ry - self.height / 2;
+            background: transparent;
 
             VerticalLayout {
-                padding: 8px;
-                spacing: 3px;
                 alignment: center;
+                spacing: 5px;
 
-                Text {
-                    text: seat.assigned ? seat.name : "Empty Seat " + (idx + 1);
-                    color: seat.assigned ? Theme.text-primary : Theme.accent;
-                    font-size: 13px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    overflow: elide;
+                HorizontalLayout {
+                    alignment: center;
+                    SeatAvatar {
+                        role: seat.role;
+                        assigned: seat.assigned;
+                        selected: idx == root.selected-seat-index;
+                        hovered: seat-touch.has-hover;
+                        diameter: 58px;
+                    }
                 }
 
-                Text {
-                    text: seat.assigned ? seat.role-label : "Click to assign";
-                    color: !seat.assigned ? Theme.text-muted
-                         : seat.role == "human" ? Theme.accent-blue
-                         : seat.role == "bot-llm" ? Theme.accent-amber
-                         : Theme.accent;
-                    font-size: 11px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
+                // Compact name & role title plate
+                Rectangle {
+                    height: 32px;
+                    border-radius: 7px;
+                    background: #10151ce6;
+                    border-width: 1px;
+                    border-color: idx == root.selected-seat-index ? Theme.accent : Theme.border-subtle;
+
+                    VerticalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        alignment: center;
+                        spacing: 1px;
+
+                        Text {
+                            text: seat.assigned ? seat.name : "Empty Seat " + (idx + 1);
+                            color: seat.assigned ? Theme.text-primary : Theme.text-secondary;
+                            font-size: 11px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+
+                        Text {
+                            text: seat.assigned ? seat.role-label : "Unassigned";
+                            color: !seat.assigned ? Theme.text-muted
+                                 : seat.role == "human" ? Theme.accent-blue
+                                 : seat.role == "bot-tight" ? Theme.accent
+                                 : seat.role == "bot-aggro" ? #f97316
+                                 : seat.role == "bot-random" ? #a78bfa
+                                 : Theme.accent-amber;
+                            font-size: 10px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                    }
                 }
             }
 
@@ -316,14 +337,16 @@ export component TableSetupView inherits Rectangle {
             }
         }
 
-        // Compact per-seat configuration popover anchored near the selected seat
+        // Per-seat configuration popover anchored to the selected seat's table-glued position
         if root.selected-seat-index >= 0 && root.selected-seat-index < root.seats.length : Rectangle {
             property <SeatData> current: root.seats[root.selected-seat-index];
-            property <length> raw-x: current.x-frac * canvas.width + (current.x-frac > 0.55 ? -268px : 82px);
-            property <length> raw-y: current.y-frac * canvas.height - 130px;
+            property <length> seat-cx: canvas.table-cx + current.orbit-x * canvas.orbit-rx;
+            property <length> seat-cy: canvas.table-cy + current.orbit-y * canvas.orbit-ry;
+            property <length> raw-x: seat-cx + (current.orbit-x > 0.15 ? -296px : 72px);
+            property <length> raw-y: seat-cy - self.height / 2;
 
-            width: 248px;
-            height: 318px;
+            width: 244px;
+            height: popover-content.preferred-height;
             x: max(16px, min(canvas.width - self.width - 16px, raw-x));
             y: max(16px, min(canvas.height - self.height - 16px, raw-y));
             border-radius: 12px;
@@ -337,30 +360,33 @@ export component TableSetupView inherits Rectangle {
             // Swallow clicks inside popover so backdrop doesn't dismiss it
             TouchArea {}
 
-            VerticalLayout {
+            popover-content := VerticalLayout {
                 padding: 14px;
                 spacing: 8px;
 
                 HorizontalLayout {
                     alignment: space-between;
+
                     Text {
                         text: "Configure Seat " + (root.selected-seat-index + 1);
                         color: Theme.text-primary;
                         font-size: 14px;
                         font-weight: 700;
+                        vertical-alignment: center;
                     }
+
                     Rectangle {
-                        width: 24px;
-                        height: 24px;
+                        width: 26px;
+                        height: 26px;
                         border-radius: 6px;
                         background: close-touch.has-hover ? Theme.surface-hover : transparent;
-                        Text {
-                            text: "✕";
-                            color: Theme.text-muted;
-                            font-size: 13px;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+
+                        CloseIcon {
+                            icon-color: close-touch.has-hover ? Theme.text-primary : Theme.text-muted;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
                         }
+
                         close-touch := TouchArea {
                             mouse-cursor: pointer;
                             clicked => { root.selected-seat-index = -1; }
@@ -380,48 +406,52 @@ export component TableSetupView inherits Rectangle {
                 }
 
                 Text {
-                    text: "ASSIGN ROLE";
+                    text: "Role";
                     color: Theme.text-muted;
-                    font-size: 10px;
-                    font-weight: 700;
-                    letter-spacing: 1px;
+                    font-size: 11px;
+                    font-weight: 600;
                 }
 
                 RoleOptionButton {
                     label: "Local Player";
-                    dot-color: Theme.accent-blue;
+                    role: "human";
+                    role-color: Theme.accent-blue;
                     selected: current.role == "human";
                     clicked => {
                         root.assign-seat(root.selected-seat-index, "human", root.edit-name);
                     }
                 }
                 RoleOptionButton {
-                    label: "Bot — Tight";
-                    dot-color: Theme.accent;
+                    label: "Tight Bot";
+                    role: "bot-tight";
+                    role-color: Theme.accent;
                     selected: current.role == "bot-tight";
                     clicked => {
                         root.assign-seat(root.selected-seat-index, "bot-tight", root.edit-name);
                     }
                 }
                 RoleOptionButton {
-                    label: "Bot — Aggressive";
-                    dot-color: Theme.accent;
+                    label: "Aggressive Bot";
+                    role: "bot-aggro";
+                    role-color: #f97316;
                     selected: current.role == "bot-aggro";
                     clicked => {
                         root.assign-seat(root.selected-seat-index, "bot-aggro", root.edit-name);
                     }
                 }
                 RoleOptionButton {
-                    label: "Bot — Random";
-                    dot-color: Theme.text-muted;
+                    label: "Random Bot";
+                    role: "bot-random";
+                    role-color: #a78bfa;
                     selected: current.role == "bot-random";
                     clicked => {
                         root.assign-seat(root.selected-seat-index, "bot-random", root.edit-name);
                     }
                 }
                 RoleOptionButton {
-                    label: "Bot — LLM Model";
-                    dot-color: Theme.accent-amber;
+                    label: "LLM Bot";
+                    role: "bot-llm";
+                    role-color: Theme.accent-amber;
                     selected: current.role == "bot-llm";
                     clicked => {
                         root.assign-seat(root.selected-seat-index, "bot-llm", root.edit-name);
@@ -429,11 +459,12 @@ export component TableSetupView inherits Rectangle {
                 }
 
                 if root.seats.length > 2 : Rectangle {
-                    height: 30px;
-                    border-radius: 6px;
+                    height: 32px;
+                    border-radius: 7px;
                     background: rm-touch.has-hover ? #ef444433 : #ef444418;
                     border-width: 1px;
                     border-color: #ef444455;
+                    animate background { duration: 110ms; }
 
                     Text {
                         text: "Remove Seat";

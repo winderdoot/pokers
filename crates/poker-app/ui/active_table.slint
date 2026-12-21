@@ -2,6 +2,7 @@ import { Slider } from "std-widgets.slint";
 import { Theme, SeatData, CardData } from "theme.slint";
 import { PlayingCard } from "playing_card.slint";
 import { PokerTableSurface } from "poker_table.slint";
+import { SeatAvatar } from "seat_icons.slint";
 
 component SmallToolbarButton inherits Rectangle {
     in property <string> label;
@@ -217,75 +218,111 @@ export component ActiveTableView inherits Rectangle {
             }
         }
 
-        // Seat badges placed around the oval
+        property <length> table-cx: table-rail.x + table-rail.width / 2;
+        property <length> table-cy: table-rail.y + table-rail.height / 2;
+        property <length> orbit-rx: table-rail.width / 2 + 64px;
+        property <length> orbit-ry: table-rail.height / 2 + 48px;
+
+        // Seat badges glued around the poker table perimeter
         for seat in root.seats : Rectangle {
-            width: 142px;
-            height: 68px;
-            x: seat.x-frac * table-area.width - self.width / 2;
-            y: seat.y-frac * (table-area.height - 84px) - self.height / 2 + 8px;
-            border-radius: 12px;
-            background: Theme.surface-elevated;
-            border-width: seat.is-active ? 2px : 1.5px;
-            border-color: seat.is-active ? Theme.accent
-                        : seat.is-thinking ? Theme.accent-amber
-                        : Theme.border;
-            drop-shadow-blur: 14px;
-            drop-shadow-color: #00000080;
-            drop-shadow-offset-y: 4px;
+            width: 164px;
+            height: 62px;
+            x: table-area.table-cx + seat.orbit-x * table-area.orbit-rx - self.width / 2;
+            y: table-area.table-cy + seat.orbit-y * table-area.orbit-ry - self.height / 2;
+            background: transparent;
 
-            VerticalLayout {
-                padding: 8px;
-                spacing: 2px;
-                alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
 
-                HorizontalLayout {
-                    alignment: space-between;
-                    spacing: 4px;
+                // Circular portrait with dealer badge
+                Rectangle {
+                    width: 48px;
+                    height: 48px;
+                    y: (parent.height - self.height) / 2;
+                    background: transparent;
 
-                    Text {
-                        text: seat.name;
-                        color: Theme.text-primary;
-                        font-size: 12px;
-                        font-weight: 700;
-                        overflow: elide;
+                    SeatAvatar {
+                        role: seat.role;
+                        assigned: seat.assigned;
+                        selected: seat.is-active;
+                        diameter: 48px;
                     }
 
                     if seat.is-dealer : Rectangle {
+                        x: parent.width - 16px;
+                        y: parent.height - 16px;
                         width: 18px;
                         height: 18px;
                         border-radius: 9px;
-                        background: #f8fafc;
+                        background: #f3ede2;
+                        border-width: 1.5px;
+                        border-color: Theme.brass;
+
                         Text {
                             text: "D";
+                            font-family: "Georgia";
                             color: #0f172a;
                             font-size: 10px;
-                            font-weight: 900;
+                            font-weight: 700;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
                     }
                 }
 
-                HorizontalLayout {
-                    alignment: space-between;
-                    Text {
-                        text: "$" + seat.chips;
-                        color: Theme.accent;
-                        font-size: 12px;
-                        font-weight: 700;
-                    }
-                    Text {
-                        text: seat.role-label;
-                        color: Theme.text-muted;
-                        font-size: 10px;
-                    }
-                }
+                // Compact info plate
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 9px;
+                    background: Theme.surface-elevated;
+                    border-width: seat.is-active ? 1.5px : 1px;
+                    border-color: seat.is-active ? Theme.accent
+                                : seat.is-thinking ? Theme.accent-amber
+                                : Theme.border;
+                    drop-shadow-blur: 12px;
+                    drop-shadow-color: #00000077;
+                    drop-shadow-offset-y: 3px;
 
-                if seat.status != "" : Text {
-                    text: seat.status;
-                    color: seat.is-thinking ? Theme.accent-amber : Theme.accent-blue;
-                    font-size: 11px;
-                    font-weight: 600;
+                    VerticalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 5px;
+                        padding-bottom: 5px;
+                        spacing: 1px;
+                        alignment: center;
+
+                        Text {
+                            text: seat.name;
+                            color: Theme.text-primary;
+                            font-size: 11px;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: "$" + seat.chips;
+                                color: Theme.accent;
+                                font-size: 11px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: seat.role-label;
+                                color: Theme.text-muted;
+                                font-size: 9px;
+                                overflow: elide;
+                            }
+                        }
+
+                        if seat.status != "" : Text {
+                            text: seat.status;
+                            color: seat.is-thinking ? Theme.accent-amber : Theme.accent-blue;
+                            font-size: 10px;
+                            font-weight: 600;
+                        }
+                    }
                 }
             }
         }

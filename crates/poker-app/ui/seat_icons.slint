@@ -1,0 +1,149 @@
+import { Theme } from "theme.slint";
+
+/// Clean vector icons for each seat role, avoiding font-dependent emoji or glyphs.
+export component RoleIcon inherits Rectangle {
+    in property <string> role: "empty";
+    in property <color> icon-color: Theme.text-muted;
+    in property <length> icon-size: 24px;
+
+    width: icon-size;
+    height: icon-size;
+    background: transparent;
+
+    // Empty seat: outline person silhouette
+    if role == "empty" : Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 1.8px;
+        fill: transparent;
+        // Head circle + shoulder arc
+        commands: "M 12 4.5 A 3.5 3.5 0 1 1 11.99 4.5 Z M 5.5 19.5 C 5.5 15.8 8.4 13.5 12 13.5 C 15.6 13.5 18.5 15.8 18.5 19.5";
+    }
+
+    // Local Player: solid person silhouette
+    if role == "human" : Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.icon-color;
+        commands: "M 12 4 A 3.8 3.8 0 1 1 11.99 4 Z M 4.8 19.5 C 4.8 15.6 8.0 13.2 12 13.2 C 16.0 13.2 19.2 15.6 19.2 19.5 Z";
+    }
+
+    // Tight Bot: defensive shield
+    if role == "bot-tight" : Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.icon-color;
+        stroke-width: 1.8px;
+        fill: transparent;
+        commands: "M 12 3 L 19 6 L 19 11.5 C 19 16.2 15.9 19.6 12 21 C 8.1 19.6 5 16.2 5 11.5 L 5 6 Z M 12 7.5 L 12 16 M 8.5 11.5 L 15.5 11.5";
+    }
+
+    // Aggressive Bot: lightning bolt
+    if role == "bot-aggro" : Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.icon-color;
+        commands: "M 13.5 2.5 L 5.5 13.5 L 11.2 13.5 L 10.2 21.5 L 18.5 10.2 L 12.8 10.2 Z";
+    }
+
+    // Random Bot: die face with 5 pips
+    if role == "bot-random" : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            stroke: root.icon-color;
+            stroke-width: 1.8px;
+            fill: transparent;
+            commands: "M 6 4 L 18 4 Q 20 4 20 6 L 20 18 Q 20 20 18 20 L 6 20 Q 4 20 4 18 L 4 6 Q 4 4 6 4 Z";
+        }
+
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            fill: root.icon-color;
+            commands: "M 8.5 7.5 A 1.2 1.2 0 1 1 8.49 7.5 Z M 15.5 7.5 A 1.2 1.2 0 1 1 15.49 7.5 Z M 12 11 A 1.2 1.2 0 1 1 11.99 11 Z M 8.5 14.5 A 1.2 1.2 0 1 1 8.49 14.5 Z M 15.5 14.5 A 1.2 1.2 0 1 1 15.49 14.5 Z";
+        }
+    }
+
+    // LLM Bot: 4-point neural spark
+    if role == "bot-llm" : Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        fill: root.icon-color;
+        commands: "M 12 2.5 C 12.7 8.2 15.8 11.3 21.5 12 C 15.8 12.7 12.7 15.8 12 21.5 C 11.3 15.8 8.2 12.7 2.5 12 C 8.2 11.3 11.3 8.2 12 2.5 Z";
+    }
+}
+
+/// Crisp vector close ("X") icon that never relies on system font glyphs.
+export component CloseIcon inherits Path {
+    in property <color> icon-color: Theme.text-muted;
+
+    width: 12px;
+    height: 12px;
+    viewbox-width: 12;
+    viewbox-height: 12;
+    stroke: root.icon-color;
+    stroke-width: 1.8px;
+    fill: transparent;
+    commands: "M 2 2 L 10 10 M 10 2 L 2 10";
+}
+
+/// Circular player portrait medallion used around the table.
+export component SeatAvatar inherits Rectangle {
+    in property <string> role: "empty";
+    in property <bool> assigned: false;
+    in property <bool> selected: false;
+    in property <bool> hovered: false;
+    in property <length> diameter: 60px;
+
+    property <color> role-color: role == "human" ? Theme.accent-blue
+                               : role == "bot-tight" ? Theme.accent
+                               : role == "bot-aggro" ? #f97316
+                               : role == "bot-random" ? #a78bfa
+                               : role == "bot-llm" ? Theme.accent-amber
+                               : Theme.text-muted;
+
+    width: diameter;
+    height: diameter;
+    border-radius: diameter / 2;
+    background: !assigned
+        ? (hovered ? #1c2822 : #121820)
+        : (selected || hovered ? Theme.surface-hover : Theme.surface-elevated);
+    border-width: selected ? 2.5px : 2px;
+    border-color: selected ? Theme.accent
+                : !assigned ? (hovered ? Theme.accent : #475569)
+                : role-color;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000088;
+    drop-shadow-offset-y: 4px;
+
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+
+    RoleIcon {
+        role: root.assigned ? root.role : "empty";
+        icon-color: root.assigned ? root.role-color : (root.hovered ? Theme.accent : Theme.text-muted);
+        icon-size: root.diameter * 0.48;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+}
