@@ -84,23 +84,13 @@ export component TableChipMarker inherits Rectangle {
     }
 }
 
-/// Stacked card deck on the felt (supports riffle & cut shuffle animations at the dealer's side).
+/// Stacked card deck on the felt (rests beside the community cards and slides from the dealer).
 export component TableDeckStack inherits Rectangle {
     in property <DeckPoseData> pose;
     in property <length> table-cx;
     in property <length> table-cy;
     in property <length> half-w;
     in property <length> half-h;
-
-    property <length> split-dx: pose.shuffle-style == 1
-        ? pose.shuffle-split * 24px
-        : pose.shuffle-split * 20px;
-    property <length> split-dy: pose.shuffle-style == 1
-        ? pose.shuffle-split * 10px
-        : 0px;
-    property <angle> split-rot: pose.shuffle-style == 1
-        ? pose.shuffle-split * 8deg
-        : pose.shuffle-split * 11deg;
 
     width: 46px;
     height: 64px;
@@ -109,30 +99,26 @@ export component TableDeckStack inherits Rectangle {
     background: transparent;
     visible: pose.visible;
 
-    // Base stack depth shadow layers
+    // Subtle 3D deck stack depth layers
     CardBackGraphic {
-        x: -root.split-dx;
-        y: 4px + root.split-dy;
+        x: 0px;
+        y: 4px;
         width: parent.width;
         height: parent.height;
-        card-rotation: -root.split-rot;
     }
 
     CardBackGraphic {
-        x: -root.split-dx * 0.4;
-        y: 2px + root.split-dy * 0.4;
+        x: 0px;
+        y: 2px;
         width: parent.width;
         height: parent.height;
-        card-rotation: -root.split-rot * 0.4;
     }
 
-    // Upper half (splits right during Riffle or slides diagonally during Cut)
     CardBackGraphic {
-        x: root.split-dx;
-        y: -root.split-dy;
+        x: 0px;
+        y: 0px;
         width: parent.width;
         height: parent.height;
-        card-rotation: root.split-rot;
     }
 }
 

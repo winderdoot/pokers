@@ -32,7 +32,7 @@ component SegmentedOptionPill inherits Rectangle {
 /// Compact options modal accessible from both the Launcher and Active Table.
 export component OptionsModal inherits Rectangle {
     in property <int> payout-pacing: 0; // 0 = Auto (2.5s), 1 = Step-by-Step
-    in property <int> shuffle-style: 0; // 0 = Riffle, 1 = Cut, 2 = Grand, 3 = Off
+    in property <int> shuffle-style: 0; // 0 = Riffle, 1 = Grand, 2 = Off
     callback select-payout-pacing(int);
     callback select-shuffle-style(int);
     callback close();
@@ -150,7 +150,7 @@ export component OptionsModal inherits Rectangle {
                 }
 
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: 8px;
 
                     SegmentedOptionPill {
                         label: "Riffle";
@@ -159,29 +159,22 @@ export component OptionsModal inherits Rectangle {
                         clicked => { root.select-shuffle-style(0); }
                     }
                     SegmentedOptionPill {
-                        label: "Cut";
+                        label: "Grand";
                         selected: root.shuffle-style == 1;
                         horizontal-stretch: 1;
                         clicked => { root.select-shuffle-style(1); }
                     }
                     SegmentedOptionPill {
-                        label: "Grand";
+                        label: "Off";
                         selected: root.shuffle-style == 2;
                         horizontal-stretch: 1;
                         clicked => { root.select-shuffle-style(2); }
                     }
-                    SegmentedOptionPill {
-                        label: "Off";
-                        selected: root.shuffle-style == 3;
-                        horizontal-stretch: 1;
-                        clicked => { root.select-shuffle-style(3); }
-                    }
                 }
 
                 Text {
-                    text: root.shuffle-style == 0 ? "Two-pass riffle next to the dealer."
-                        : root.shuffle-style == 1 ? "Quick casino cut next to the dealer."
-                        : root.shuffle-style == 2 ? "Multi-act Grand Shuffle across the felt."
+                    text: root.shuffle-style == 0 ? "Two-pass casino riffle next to the dealer."
+                        : root.shuffle-style == 1 ? "Multi-act Grand Shuffle across the felt."
                         : "Skips shuffle and deals immediately.";
                     color: Theme.text-muted;
                     font-size: 11px;

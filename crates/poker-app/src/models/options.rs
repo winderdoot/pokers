@@ -28,15 +28,14 @@ impl PayoutPacing {
     }
 }
 
-/// Controls the deck shuffle animation played next to the dealer at the start of each hand.
+/// Controls the deck shuffle animation played at the start of each hand.
+/// Synced directly with the `CardAnimation` catalog in the Animation Viewer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ShuffleStyle {
-    /// Two-pass riffle shuffle at the dealer's side.
+    /// Two-pass casino riffle shuffle (`RiffleShuffleAnimation`).
     #[default]
     Riffle,
-    /// Crisp casino cut shuffle at the dealer's side.
-    Cut,
-    /// Multi-act Grand Shuffle from the Animation Viewer.
+    /// Multi-act Grand Shuffle (`GrandShuffleAnimation`).
     Grand,
     /// Skip the shuffle animation and deal immediately.
     Off,
@@ -46,17 +45,15 @@ impl ShuffleStyle {
     pub fn as_i32(self) -> i32 {
         match self {
             Self::Riffle => 0,
-            Self::Cut => 1,
-            Self::Grand => 2,
-            Self::Off => 3,
+            Self::Grand => 1,
+            Self::Off => 2,
         }
     }
 
     pub fn from_i32(value: i32) -> Self {
         match value {
-            1 => Self::Cut,
-            2 => Self::Grand,
-            3 => Self::Off,
+            1 => Self::Grand,
+            2 => Self::Off,
             _ => Self::Riffle,
         }
     }
@@ -123,7 +120,6 @@ mod tests {
         assert_eq!(PayoutPacing::from_i32(99), PayoutPacing::AutoSlow);
 
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Riffle.as_i32()), ShuffleStyle::Riffle);
-        assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Cut.as_i32()), ShuffleStyle::Cut);
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Grand.as_i32()), ShuffleStyle::Grand);
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Off.as_i32()), ShuffleStyle::Off);
         assert_eq!(ShuffleStyle::from_i32(42), ShuffleStyle::Riffle);

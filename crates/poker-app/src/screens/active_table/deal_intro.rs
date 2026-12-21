@@ -3,14 +3,14 @@ use slint::SharedString;
 use crate::animations::CardAnimation;
 use crate::animations::easing::{arch, ease_in_out_cubic, ease_out_cubic, lerp, segment};
 use crate::animations::grand_shuffle::GrandShuffleAnimation;
+use crate::animations::riffle_shuffle::RiffleShuffleAnimation;
 use crate::animations::timeline::{Stage, StageTimeline};
 use crate::models::options::ShuffleStyle;
 use crate::models::seat::seat_orbit;
 use crate::{DealingCardData, DeckPoseData, TableMarkerData};
 
-const SHUFFLE_RIFFLE_SECS: f32 = 0.95;
-const SHUFFLE_CUT_SECS: f32 = 0.65;
-const GRAND_SHUFFLE_PLAYBACK_RATE: f32 = 1.65;
+const RIFFLE_PLAYBACK_RATE: f32 = 1.45;
+const GRAND_PLAYBACK_RATE: f32 = 1.65;
 const DEAL_CARD_STAGGER_SECS: f32 = 0.14;
 const DEAL_CARD_FLIGHT_SECS: f32 = 0.24;
 const PICKUP_AND_PARK_SECS: f32 = 0.50;
@@ -21,7 +21,7 @@ pub const REST_DECK_Y_NORM: f32 = 0.02;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DealStage {
-    ShuffleAtDealer,
+    Shuffle,
     DealPass,
     PickUpAndParkDeck,
 }
@@ -34,7 +34,7 @@ struct DealAssignment {
 }
 
 /// Pure-Rust sequencer for the start-of-hand choreography:
-/// 1. Shuffle deck (`Riffle`, `Cut`, `Grand`, or skipped if `Off`)
+/// 1. Shuffle deck reusing the exact `CardAnimation`s from the Animation Viewer (`Riffle` or `Grand`)
 /// 2. Deal 2 clockwise rounds from the dealer, rotating each card toward its player
 /// 3. Pick up hands into portraits / bottom hole dock while parking the deck beside the board
 #[derive(Default)]
@@ -44,7 +44,7 @@ pub struct DealIntroSequencer {
     seat_count: usize,
     viewer_seat: Option<usize>,
     shuffle_style: ShuffleStyle,
-    grand_shuffle: Option<GrandShuffleAnimation>,
+    shuffle_anim: Option<Box<dyn CardAnimation>>,
     assignments: Vec<DealAssignment>,
     deal_total_secs: f32,
     speed_multiplier: f32,
@@ -55,7 +55,7 @@ impl DealIntroSequencer {
     pub fn clear(&mut self) {
         self.timeline.clear();
         self.assignments.clear();
-        self.grand_shuffle = None;
+        self.shuffle_anim = None;
         self.speed_multiplier = 1.0;
         self.has_active_table = false;
     }
@@ -98,24 +98,24 @@ impl DealIntroSequencer {
 
         self.assignments = assignments;
         self.deal_total_secs = deal_total_secs;
-        self.grand_shuffle = None;
 
         let mut stages = Vec::new();
-        match shuffle_style {
+        self.shuffle_anim = match shuffle_style {
             ShuffleStyle::Riffle => {
-                stages.push(Stage::timed(DealStage::ShuffleAtDealer, SHUFFLE_RIFFLE_SECS));
-            }
-            ShuffleStyle::Cut => {
-                stages.push(Stage::timed(DealStage::ShuffleAtDealer, SHUFFLE_CUT_SECS));
+                let anim: Box<dyn CardAnimation> = Box::new(RiffleShuffleAnimation::new());
+                let dur = anim.duration_secs() / RIFFLE_PLAYBACK_RATE;
+                stages.push(Stage::timed(DealStage::Shuffle, dur));
+                Some(anim)
             }
             ShuffleStyle::Grand => {
-                let anim = GrandShuffleAnimation::new();
-                let dur = anim.duration_secs() / GRAND_SHUFFLE_PLAYBACK_RATE;
-                self.grand_shuffle = Some(anim);
-                stages.push(Stage::timed(DealStage::ShuffleAtDealer, dur));
+                let anim: Box<dyn CardAnimation> = Box::new(GrandShuffleAnimation::new());
+                let dur = anim.duration_secs() / GRAND_PLAYBACK_RATE;
+                stages.push(Stage::timed(DealStage::Shuffle, dur));
+                Some(anim)
             }
-            ShuffleStyle::Off => {}
-        }
+            ShuffleStyle::Off => None,
+        };
+
         if !self.assignments.is_empty() {
             stages.push(Stage::timed(DealStage::DealPass, deal_total_secs));
             stages.push(Stage::timed(DealStage::PickUpAndParkDeck, PICKUP_AND_PARK_SECS));
@@ -158,59 +158,33 @@ impl DealIntroSequencer {
     fn seat_landing_pos(&self, seat: usize, card_slot: usize) -> (f32, f32) {
         let (ox, oy) = seat_orbit(seat, self.seat_count);
         let fan = if card_slot == 0 { -1.0 } else { 1.0 };
-        // Tangent vector perpendicular to orbit radial direction for neat side-by-side fan
         let tx = -oy * 0.032 * fan;
         let ty = ox * 0.055 * fan;
         (ox * 0.78 + tx, oy * 0.70 + ty)
     }
 
-    /// Computes the live deck position and shuffle split state.
+    /// Computes the live deck position (hidden during `DealStage::Shuffle` since the
+    /// `CardAnimation` cards represent the full deck directly).
     pub fn deck_pose(&self) -> DeckPoseData {
         if !self.has_active_table {
             return DeckPoseData {
                 visible: false,
                 x_norm: REST_DECK_X_NORM,
                 y_norm: REST_DECK_Y_NORM,
-                shuffle_split: 0.0,
-                shuffle_style: self.shuffle_style.as_i32(),
             };
         }
 
         let (dx, dy) = self.dealer_deck_pos();
         match self.timeline.current() {
-            Some((DealStage::ShuffleAtDealer, t)) => {
-                // During Grand Shuffle, individual animated cards represent the entire deck.
-                if self.shuffle_style == ShuffleStyle::Grand {
-                    return DeckPoseData {
-                        visible: false,
-                        x_norm: dx,
-                        y_norm: dy,
-                        shuffle_split: 0.0,
-                        shuffle_style: self.shuffle_style.as_i32(),
-                    };
-                }
-                let split = match self.shuffle_style {
-                    ShuffleStyle::Riffle => {
-                        let pass_t = (t * 2.0).fract();
-                        arch(pass_t)
-                    }
-                    ShuffleStyle::Cut => arch(t),
-                    ShuffleStyle::Grand | ShuffleStyle::Off => 0.0,
-                };
-                DeckPoseData {
-                    visible: true,
-                    x_norm: dx,
-                    y_norm: dy,
-                    shuffle_split: split,
-                    shuffle_style: self.shuffle_style.as_i32(),
-                }
-            }
+            Some((DealStage::Shuffle, _)) => DeckPoseData {
+                visible: false,
+                x_norm: dx,
+                y_norm: dy,
+            },
             Some((DealStage::DealPass, _)) => DeckPoseData {
                 visible: true,
                 x_norm: dx,
                 y_norm: dy,
-                shuffle_split: 0.0,
-                shuffle_style: self.shuffle_style.as_i32(),
             },
             Some((DealStage::PickUpAndParkDeck, t)) => {
                 let eased = ease_in_out_cubic(t);
@@ -218,21 +192,17 @@ impl DealIntroSequencer {
                     visible: true,
                     x_norm: lerp(dx, REST_DECK_X_NORM, eased),
                     y_norm: lerp(dy, REST_DECK_Y_NORM, eased),
-                    shuffle_split: 0.0,
-                    shuffle_style: self.shuffle_style.as_i32(),
                 }
             }
             None => DeckPoseData {
                 visible: true,
                 x_norm: REST_DECK_X_NORM,
                 y_norm: REST_DECK_Y_NORM,
-                shuffle_split: 0.0,
-                shuffle_style: self.shuffle_style.as_i32(),
             },
         }
     }
 
-    /// Computes all currently visible dealt/picking-up cards on the felt.
+    /// Computes all currently visible shuffle/dealt/picking-up cards on the felt.
     pub fn dealing_cards(&self) -> Vec<DealingCardData> {
         let Some((stage, stage_t)) = self.timeline.current() else {
             return Vec::new();
@@ -240,22 +210,30 @@ impl DealIntroSequencer {
         let (dx, dy) = self.dealer_deck_pos();
 
         match *stage {
-            DealStage::ShuffleAtDealer => {
-                let Some(grand) = self.grand_shuffle.as_ref() else {
+            DealStage::Shuffle => {
+                let Some(anim) = self.shuffle_anim.as_ref() else {
                     return Vec::new();
                 };
-                let anim_elapsed = stage_t * grand.duration_secs();
-                // Smoothly carry the gathered deck from center to the dealer's deck spot at the end.
-                let carry_t = ease_in_out_cubic(segment(stage_t, 0.86, 1.0));
-                let offset_x = lerp(0.0, dx, carry_t);
-                let offset_y = lerp(0.0, dy, carry_t);
+                let anim_elapsed = stage_t * anim.duration_secs();
 
-                (0..grand.card_count())
+                // Reuse the exact CardAnimation choreography; only scale and anchor differ by style:
+                // - Riffle plays compactly right at the dealer's felt spot.
+                // - Grand plays across the felt center and glides the gathered deck to the dealer at the end.
+                let (pos_scale_x, pos_scale_y, offset_x, offset_y) = match self.shuffle_style {
+                    ShuffleStyle::Riffle => (0.55, 0.55, dx, dy),
+                    ShuffleStyle::Grand => {
+                        let carry_t = ease_in_out_cubic(segment(stage_t, 0.86, 1.0));
+                        (0.92, 0.88, lerp(0.0, dx, carry_t), lerp(0.0, dy, carry_t))
+                    }
+                    ShuffleStyle::Off => return Vec::new(),
+                };
+
+                (0..anim.card_count())
                     .map(|idx| {
-                        let tr = grand.sample(idx, anim_elapsed);
+                        let tr = anim.sample(idx, anim_elapsed);
                         DealingCardData {
-                            x_norm: (tr.x / 430.0) * 0.92 + offset_x,
-                            y_norm: (tr.y / 200.0) * 0.88 + offset_y,
+                            x_norm: (tr.x / 430.0) * pos_scale_x + offset_x,
+                            y_norm: (tr.y / 200.0) * pos_scale_y + offset_y,
                             rotation_deg: tr.rotation_deg,
                             scale: tr.scale,
                             opacity: tr.opacity,
@@ -271,14 +249,14 @@ impl DealIntroSequencer {
                     if elapsed < a.launch_time {
                         continue;
                     }
-                    let flight_t = segment(elapsed, a.launch_time, a.launch_time + DEAL_CARD_FLIGHT_SECS);
+                    let flight_t =
+                        segment(elapsed, a.launch_time, a.launch_time + DEAL_CARD_FLIGHT_SECS);
                     let eased = ease_out_cubic(flight_t);
                     let (lx, ly) = self.seat_landing_pos(a.seat, a.card_slot);
 
                     let x_norm = lerp(dx, lx, eased);
                     let y_norm = lerp(dy, ly, eased) - arch(flight_t) * 0.06;
 
-                    // Rotate card along its flight direction toward the player, settling into a slight fan.
                     let vx = (lx - dx) * 430.0;
                     let vy = (ly - dy) * 200.0;
                     let travel_deg = if vx.abs() + vy.abs() > 1.0 {
@@ -310,11 +288,9 @@ impl DealIntroSequencer {
 
                     let is_viewer = self.viewer_seat == Some(a.seat);
                     let (end_x, end_y, end_scale) = if is_viewer {
-                        // Local human player picks up cards down into the bottom hole dock
                         let dock_x = if a.card_slot == 0 { -0.08 } else { 0.08 };
                         (dock_x, 1.52, 1.45)
                     } else {
-                        // Opponents pick up cards into their portrait's mini-cards
                         (ox * 1.15, oy * 1.24, 0.62)
                     };
 
@@ -388,25 +364,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deal_intro_shuffles_deals_two_rounds_and_parks_deck() {
+    fn deal_intro_riffle_reuses_animation_viewer_shuffle_then_deals_and_parks() {
         let mut intro = DealIntroSequencer::default();
         intro.start(0, &[1, 2, 0], 3, Some(0), ShuffleStyle::Riffle);
 
         assert!(intro.is_active());
-        // During shuffle: deck is at dealer (seat 0), no cards dealt yet.
+        // During Riffle shuffle: 24 CardAnimation cards render and static deck is hidden.
         assert!(intro.tick(0.25));
+        assert!(!intro.deck_pose().visible);
+        assert_eq!(intro.dealing_cards().len(), 24);
+
+        // Advance past riffle into deal pass, then pickup -> parks deck left of board.
+        assert!(intro.tick(2.2));
         assert!(intro.deck_pose().visible);
-        assert!(intro.deck_pose().shuffle_split > 0.0);
-        assert!(intro.dealing_cards().is_empty());
-
-        // Advance past shuffle into deal pass: 6 cards dealt in 2 clockwise rounds.
-        assert!(intro.tick(0.80));
-        assert!(intro.tick(0.60));
-        assert!(!intro.dealing_cards().is_empty());
-
-        // Advance through remaining deal and pickup -> completes and parks deck left of board.
-        intro.tick(1.0);
-        intro.tick(1.0);
+        intro.tick(2.0);
+        intro.tick(2.0);
         assert!(!intro.is_active());
         assert!(intro.dealing_cards().is_empty());
         assert_eq!(intro.deck_pose().x_norm, REST_DECK_X_NORM);
@@ -415,13 +387,11 @@ mod tests {
     #[test]
     fn speed_up_on_click_accelerates_then_finishes() {
         let mut intro = DealIntroSequencer::default();
-        intro.start(0, &[1, 0], 2, Some(0), ShuffleStyle::Cut);
+        intro.start(0, &[1, 0], 2, Some(0), ShuffleStyle::Riffle);
 
         assert!(intro.is_active());
-        // First click speeds up to 3x
         assert!(intro.speed_up_on_click());
         assert!(intro.is_active());
-        // Second click finishes immediately
         assert!(intro.speed_up_on_click());
         assert!(!intro.is_active());
     }
@@ -433,7 +403,6 @@ mod tests {
 
         assert!(intro.is_active());
         assert!(intro.tick(0.5));
-        // During Grand Shuffle, individual cards are rendered and static deck is hidden.
         assert!(!intro.deck_pose().visible);
         assert_eq!(intro.dealing_cards().len(), 24);
     }
@@ -445,7 +414,7 @@ mod tests {
 
         assert!(intro.is_active());
         assert!(intro.tick(0.05));
-        // Already dealing cards immediately without shuffle stage.
+        assert!(intro.deck_pose().visible);
         assert!(!intro.dealing_cards().is_empty());
     }
 
