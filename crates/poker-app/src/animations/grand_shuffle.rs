@@ -23,26 +23,54 @@ const T_RIFFLE_END: f32 = 7.25;
 const T_TOTAL: f32 = 7.55;
 
 const GRAND_SOUND_CUES: &[(f32, SoundCue)] = &[
-    // Spiral out into oval ring (0.00..1.65s)
-    (0.00, SoundCue::ShuffleSweep),
-    (0.45, SoundCue::CardDeal),
-    (0.95, SoundCue::ShuffleSweep),
-    (1.35, SoundCue::CardDeal),
-    // Two far-away ring swap waves (1.65..3.05s)
-    (1.68, SoundCue::ShuffleSweep),
-    (2.38, SoundCue::ShuffleSweep),
+    // Act 1: Spiral 24 cards out into the circle (`launch_step = 0.055s`) with overlapping shoves
+    (0.000, SoundCue::ShuffleSweep),
+    (0.055, SoundCue::ShuffleSweep),
+    (0.110, SoundCue::ShuffleSweep),
+    (0.165, SoundCue::ShuffleSweep),
+    (0.220, SoundCue::ShuffleSweep),
+    (0.275, SoundCue::ShuffleSweep),
+    (0.330, SoundCue::ShuffleSweep),
+    (0.385, SoundCue::ShuffleSweep),
+    (0.440, SoundCue::ShuffleSweep),
+    (0.495, SoundCue::ShuffleSweep),
+    (0.550, SoundCue::ShuffleSweep),
+    (0.605, SoundCue::ShuffleSweep),
+    (0.660, SoundCue::ShuffleSweep),
+    (0.715, SoundCue::ShuffleSweep),
+    (0.770, SoundCue::ShuffleSweep),
+    (0.825, SoundCue::ShuffleSweep),
+    (0.880, SoundCue::ShuffleSweep),
+    (0.935, SoundCue::ShuffleSweep),
+    (0.990, SoundCue::ShuffleSweep),
+    (1.045, SoundCue::ShuffleSweep),
+    (1.100, SoundCue::ShuffleSweep),
+    (1.155, SoundCue::ShuffleSweep),
+    (1.210, SoundCue::ShuffleSweep),
+    (1.265, SoundCue::ShuffleSweep),
+    // Act 2: Two ring-swap waves (3 tightly staggered overlapping card slides each)
+    (1.660, SoundCue::ShuffleSlide),
+    (1.700, SoundCue::ShuffleSlide),
+    (1.745, SoundCue::ShuffleSlide),
+    (2.360, SoundCue::ShuffleSlide),
+    (2.400, SoundCue::ShuffleSlide),
+    (2.445, SoundCue::ShuffleSlide),
     // Split ring into two flowing ribbon rows (3.05..3.95s)
-    (3.08, SoundCue::ShuffleSweep),
-    (3.52, SoundCue::ShuffleSweep),
-    // Two waves of in-row shuffling (3.95..5.35s)
-    (3.98, SoundCue::ShuffleSweep),
-    (4.68, SoundCue::ShuffleSweep),
+    (3.080, SoundCue::ShuffleSweep),
+    (3.480, SoundCue::ShuffleSweep),
+    // Act 3: Two in-row swap waves (3 tightly staggered overlapping card slides each)
+    (3.960, SoundCue::ShuffleSlide),
+    (4.000, SoundCue::ShuffleSlide),
+    (4.045, SoundCue::ShuffleSlide),
+    (4.660, SoundCue::ShuffleSlide),
+    (4.700, SoundCue::ShuffleSlide),
+    (4.745, SoundCue::ShuffleSlide),
     // Gather into stack & cut (5.35..6.45s)
-    (5.40, SoundCue::ShuffleSweep),
-    (6.08, SoundCue::ShuffleSweep),
-    // Riffle-bridge flip (single riffle burst) & final stack square-up (6.45..7.55s)
-    (6.50, SoundCue::ShuffleRiffle),
-    (7.25, SoundCue::CardFlip),
+    (5.400, SoundCue::ShuffleSweep),
+    (6.080, SoundCue::ShuffleSweep),
+    // Final stage: single riffle burst & stack square-up (6.45..7.55s)
+    (6.500, SoundCue::ShuffleRiffle),
+    (7.180, SoundCue::CardFlip),
 ];
 
 /// Minimal deterministic xorshift64 PRNG (zero extra dependencies, reproducible in tests).

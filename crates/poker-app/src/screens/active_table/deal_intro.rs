@@ -789,7 +789,7 @@ mod tests {
         );
         assert!(cues.contains(&SoundCue::CardPickup));
 
-        // Riffle emits exactly 2 ShuffleRiffle bursts (one per pass); QuickCut stays silent for now.
+        // Riffle emits 2 ShuffleRiffle bursts followed by a CardFlip settle snap.
         let mut riffle = DealIntroSequencer::default();
         riffle.start(0, &[1, 0], 2, Some(0), ShuffleStyle::Riffle);
         let mut riffle_cues = riffle.drain_sounds();
@@ -804,10 +804,17 @@ mod tests {
                 .count(),
             2
         );
+        assert!(riffle_cues.contains(&SoundCue::CardFlip));
 
         let mut cut = DealIntroSequencer::default();
         cut.start(0, &[1, 0], 2, Some(0), ShuffleStyle::QuickCut);
-        assert!(cut.drain_sounds().is_empty());
+        let mut cut_cues = cut.drain_sounds();
+        while cut.is_active() {
+            cut.tick(0.05);
+            cut_cues.extend(cut.drain_sounds());
+        }
+        assert_eq!(cut_cues.first(), Some(&SoundCue::ShuffleSweep));
+        assert!(cut_cues.contains(&SoundCue::CardFlip));
 
         let mut rev = BoardRevealSequencer::default();
         let flop = [

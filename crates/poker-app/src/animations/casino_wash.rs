@@ -9,10 +9,10 @@ const TOTAL_DURATION: f32 = 2.15;
 
 const WASH_SOUND_CUES: &[(f32, SoundCue)] = &[
     (0.00, SoundCue::ShuffleSweep),
-    (0.55, SoundCue::ShuffleSweep),
-    (1.05, SoundCue::ShuffleSweep),
-    (1.50, SoundCue::ShuffleSweep),
-    (1.98, SoundCue::CardFlip),
+    (0.50, SoundCue::ShuffleSweep),
+    (0.95, SoundCue::ShuffleSweep),
+    (1.38, SoundCue::ShuffleSweep),
+    (1.76, SoundCue::CardFlip),
 ];
 
 /// Classic poker-room "wash" scramble: fans cards outward into a loose circular
@@ -121,8 +121,19 @@ impl CardAnimation for CasinoWashAnimation {
             };
         }
 
-        // Phase 3: Sweep back inward & square stack (1.50s .. 2.15s)
-        let t = ease_in_out_cubic(segment(elapsed_secs, 1.50, TOTAL_DURATION));
+        // Phase 3: Sweep back inward & square stack (1.50s .. 1.96s), then hold neatly squared (1.96s .. 2.15s)
+        if elapsed_secs >= 1.96 {
+            return CardTransform {
+                x: base_x,
+                y: base_y,
+                rotation_deg: 0.0,
+                scale: 1.0,
+                opacity: 1.0,
+                face_up: false,
+            };
+        }
+
+        let t = ease_in_out_cubic(segment(elapsed_secs, 1.50, 1.96));
         let end_angle = base_angle + sweep_angle;
         let end_x = end_angle.cos() * rx;
         let end_y = end_angle.sin() * ry;

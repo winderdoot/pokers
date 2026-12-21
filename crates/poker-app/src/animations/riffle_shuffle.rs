@@ -6,10 +6,12 @@ const DECK_VISUAL_CARDS: usize = 24;
 const PASS_DURATION: f32 = 1.35;
 const PASS_COUNT: usize = 2;
 
-/// Two riffle bursts synced to the staggered interleave phase of each pass (0.32s and 1.67s).
+/// Two riffle bursts synced to each pass's interleave (0.32s, 1.67s), followed by a crisp
+/// card-place settle snap on the final bridge square-up (2.34s out of 2.70s) so it never bleeds.
 const RIFFLE_SOUND_CUES: &[(f32, SoundCue)] = &[
     (0.32, SoundCue::ShuffleRiffle),
     (PASS_DURATION + 0.32, SoundCue::ShuffleRiffle),
+    (PASS_DURATION + 0.99, SoundCue::CardFlip),
 ];
 
 /// Two-pass casino riffle shuffle: splits the deck into left/right packets,

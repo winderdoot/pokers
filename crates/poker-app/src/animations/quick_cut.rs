@@ -1,8 +1,15 @@
 use super::easing::{arch, ease_in_out_cubic, lerp, segment};
 use super::{CardAnimation, CardTransform};
+use crate::audio::SoundCue;
 
 const DECK_VISUAL_CARDS: usize = 24;
 const TOTAL_DURATION: f32 = 1.05;
+
+/// Crisp card shove on packet split followed by a card place as the cut squares up.
+const QUICK_CUT_SOUND_CUES: &[(f32, SoundCue)] = &[
+    (0.00, SoundCue::ShuffleSweep),
+    (0.62, SoundCue::CardFlip),
+];
 
 /// Crisp casino table cut: lifts the top packet off to the side, swings the bottom
 /// packet cleanly underneath, and squares the swapped deck back into a neat stack.
@@ -51,30 +58,37 @@ impl CardAnimation for QuickCutAnimation {
         self.card_count
     }
 
+    fn sound_cues(&self) -> &'static [(f32, SoundCue)] {
+        QUICK_CUT_SOUND_CUES
+    }
+
     fn sample(&self, card_index: usize, elapsed_secs: f32) -> CardTransform {
         let half = self.card_count / 2;
         let is_top_half = card_index >= half;
-        let (start_x, start_y) = self.stack_pose(card_index);
+        let (base_x, base_y) = self.stack_pose(card_index);
 
-        // After the cut, top and bottom halves swap stack order.
-        let end_slot = if is_top_half {
-            card_index - half
-        } else {
-            card_index + half
-        };
-        let (end_x, end_y) = self.stack_pose(end_slot);
+        if elapsed_secs <= 0.0 || elapsed_secs >= 0.92 {
+            return CardTransform {
+                x: base_x,
+                y: base_y,
+                rotation_deg: 0.0,
+                scale: 1.0,
+                opacity: 1.0,
+                face_up: false,
+            };
+        }
 
         let side = if is_top_half { 1.0_f32 } else { -1.0_f32 };
-        let split_x = start_x + side * 66.0;
-        let split_y = start_y + if is_top_half { -22.0 } else { 14.0 };
+        let split_x = base_x + side * 66.0;
+        let split_y = base_y + if is_top_half { -22.0 } else { 14.0 };
         let split_rot = side * 9.0;
 
         // Phase 1: Lift & separate packets (0.00s .. 0.34s)
         if elapsed_secs < 0.34 {
             let t = ease_in_out_cubic(segment(elapsed_secs, 0.0, 0.34));
             return CardTransform {
-                x: lerp(start_x, split_x, t),
-                y: lerp(start_y, split_y, t) - arch(t) * 10.0,
+                x: lerp(base_x, split_x, t),
+                y: lerp(base_y, split_y, t) - arch(t) * 10.0,
                 rotation_deg: lerp(0.0, split_rot, t),
                 scale: 1.0,
                 opacity: 1.0,
@@ -82,26 +96,26 @@ impl CardAnimation for QuickCutAnimation {
             };
         }
 
-        // Phase 2: Cross-over swap (0.34s .. 0.78s)
-        if elapsed_secs < 0.78 {
-            let t = ease_in_out_cubic(segment(elapsed_secs, 0.34, 0.78));
+        // Phase 2: Cross-over swap back to aligned stack z-order (0.34s .. 0.76s)
+        if elapsed_secs < 0.76 {
+            let t = ease_in_out_cubic(segment(elapsed_secs, 0.34, 0.76));
             let arc_dir = if is_top_half { -26.0 } else { 16.0 };
             return CardTransform {
-                x: lerp(split_x, end_x, t),
-                y: lerp(split_y, end_y, t) + arch(t) * arc_dir,
-                rotation_deg: lerp(split_rot, -side * 3.0, t),
+                x: lerp(split_x, base_x, t),
+                y: lerp(split_y, base_y, t) + arch(t) * arc_dir,
+                rotation_deg: lerp(split_rot, -side * 2.5, t),
                 scale: 1.0 + arch(t) * if is_top_half { 0.04 } else { -0.02 },
                 opacity: 1.0,
                 face_up: false,
             };
         }
 
-        // Phase 3: Square up neatly (0.78s .. 1.05s)
-        let t = ease_in_out_cubic(segment(elapsed_secs, 0.78, TOTAL_DURATION));
+        // Phase 3: Square up neatly (0.76s .. 0.92s), then hold squared (0.92s .. 1.05s)
+        let t = ease_in_out_cubic(segment(elapsed_secs, 0.76, 0.92));
         CardTransform {
-            x: end_x,
-            y: end_y,
-            rotation_deg: lerp(-side * 3.0, 0.0, t),
+            x: base_x,
+            y: base_y,
+            rotation_deg: lerp(-side * 2.5, 0.0, t),
             scale: 1.0,
             opacity: 1.0,
             face_up: false,

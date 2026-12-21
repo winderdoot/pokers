@@ -9,6 +9,7 @@
 pub enum SoundCue {
     // Shuffling (synced between Active Table and Animation Viewer)
     ShuffleSweep,
+    ShuffleSlide,
     ShuffleRiffle,
 
     // Dealing & card handling
@@ -41,6 +42,7 @@ impl SoundCue {
     /// Every cue variant, used once at app launch to pre-load and pre-slice the `SoundBank`.
     pub const ALL: &'static [Self] = &[
         Self::ShuffleSweep,
+        Self::ShuffleSlide,
         Self::ShuffleRiffle,
         Self::CardDeal,
         Self::CardPickup,
@@ -88,13 +90,13 @@ pub struct ClipSpec {
 }
 
 impl ClipSpec {
-    /// Use an entire audio file as-is (with leading-silence trim and anti-click edges).
+    /// Use an entire audio file as-is (with leading-silence trim and snappy 1 ms attack).
     pub const fn file(path: &'static str) -> Self {
         Self {
             path,
             start_ms: None,
             end_ms: None,
-            fade_in_ms: 2,
+            fade_in_ms: 1,
             fade_out_ms: 8,
             trim_silence: true,
         }
@@ -170,6 +172,7 @@ const CARD_SHOVES: &[ClipSpec] = &[
     ClipSpec::file("kenney_casino-audio/Audio/card-shove-4.ogg"),
 ];
 
+#[allow(dead_code)]
 const CARD_FANS: &[ClipSpec] = &[
     ClipSpec::file("kenney_casino-audio/Audio/card-fan-1.ogg"),
     ClipSpec::file("kenney_casino-audio/Audio/card-fan-2.ogg"),
@@ -208,8 +211,16 @@ const CHIP_STACKS: &[ClipSpec] = &[
 
 const KNOCK_PATH: &str = "knocks/679772__ominouswhoosh__knocking-on-wood.wav";
 const JAZZ_PATH: &str = "jazz/770969__nicpressley__jazz-chords-gm-approximately.wav";
+const SHOWDOWN_GUITAR_PATH: &str = "jazz/865597__malusmonsta__jazzy_guitar_dm_85bpm.wav";
 const CLICKS_PATH: &str = "clicks/538236__designdean__minimal-ui-pack-pops-clicks-ticks.wav";
 const RIFFLE_PATH: &str = "cards/678815__atahankahraman__cards.wav";
+
+/// First 3 repetitions of the 4.5 s jazzy Dm guitar phrase (6.0 s loop period: 0s, 6s, 12s).
+const SHOWDOWN_GUITAR: &[ClipSpec] = &[
+    ClipSpec::slice(SHOWDOWN_GUITAR_PATH, 0, 4550).with_fades(6, 260),
+    ClipSpec::slice(SHOWDOWN_GUITAR_PATH, 5990, 10550).with_fades(6, 260),
+    ClipSpec::slice(SHOWDOWN_GUITAR_PATH, 11990, 16550).with_fades(6, 260),
+];
 
 /// ~560 ms riffle bursts sliced once at launch to match the riffle interleave phases.
 const RIFFLE_BURSTS: &[ClipSpec] = &[
@@ -260,10 +271,17 @@ pub const fn cue_config(cue: SoundCue) -> CueConfig {
         // --- Shuffling (CasinoWash, GrandShuffle, Riffle) ---
         SoundCue::ShuffleSweep => CueConfig {
             variants: CARD_SHOVES,
-            gain: 0.72,
+            gain: 0.62,
             pitch_jitter: 0.05,
             gain_jitter: 0.08,
-            blend: BlendMode::Overlap { min_gap_ms: 55 },
+            blend: BlendMode::Overlap { min_gap_ms: 25 },
+        },
+        SoundCue::ShuffleSlide => CueConfig {
+            variants: CARD_SLIDES,
+            gain: 0.58,
+            pitch_jitter: 0.06,
+            gain_jitter: 0.08,
+            blend: BlendMode::Overlap { min_gap_ms: 0 },
         },
         SoundCue::ShuffleRiffle => CueConfig {
             variants: RIFFLE_BURSTS,
@@ -335,11 +353,11 @@ pub const fn cue_config(cue: SoundCue) -> CueConfig {
 
         // --- Showdown / Reveal Phase ---
         SoundCue::ShowdownPresent => CueConfig {
-            variants: CARD_FANS,
-            gain: 0.70,
-            pitch_jitter: 0.03,
-            gain_jitter: 0.05,
-            blend: BlendMode::Crossfade { fade_ms: 40 },
+            variants: SHOWDOWN_GUITAR,
+            gain: 0.72,
+            pitch_jitter: 0.0,
+            gain_jitter: 0.0,
+            blend: BlendMode::Crossfade { fade_ms: 80 },
         },
         SoundCue::ShowdownRevealLow => CueConfig {
             variants: CHIME_REVEAL_LOW,
