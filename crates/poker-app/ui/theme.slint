@@ -3,6 +3,12 @@ export global UiAudio {
 }
 
 export global Theme {
+    in-out property <float> ui-scale: 1.0;
+
+    pure public function s(v: length) -> length {
+        return v * root.ui-scale;
+    }
+
     out property <color> bg-dark: #0d1117;
     out property <color> bg-room: #0a0e12;
     out property <color> surface: #161b22;

@@ -234,15 +234,15 @@ export component ActiveTableView inherits Rectangle {
 
         // Oval emerald felt poker table (shifted slightly up to leave generous space for bottom hand & action panel)
         table-rail := PokerTableSurface {
-            width: min(parent.width * 0.72, 860px);
-            height: min(parent.height * 0.58, 400px);
+            width: min(parent.width * 0.76, Theme.s(860px));
+            height: min(parent.height * 0.60, Theme.s(400px));
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2 - 42px;
+            y: (parent.height - self.height) / 2 - Theme.s(42px);
 
             // Center: Multi-Pot Strip + 5 community card slots + Payout/Inspector strip
             VerticalLayout {
                 alignment: center;
-                spacing: 12px;
+                spacing: Theme.s(12px);
 
                 PotStrip {
                     pots: root.pots;
@@ -253,11 +253,11 @@ export component ActiveTableView inherits Rectangle {
                 // 5 Community Cards
                 HorizontalLayout {
                     alignment: center;
-                    spacing: 10px;
+                    spacing: Theme.s(10px);
 
                     for card in root.community-cards : Rectangle {
-                        width: 72px;
-                        height: 102px;
+                        width: Theme.s(72px);
+                        height: Theme.s(102px);
                         border-radius: 8px;
                         background: #00000024;
                         border-width: 1px;
@@ -265,16 +265,16 @@ export component ActiveTableView inherits Rectangle {
                         opacity: root.board-slots-opacity;
 
                         PlayingCard {
-                            width: 72px;
-                            height: 102px;
+                            width: Theme.s(72px);
+                            height: Theme.s(102px);
                             rank: card.rank;
                             suit: card.suit;
                             suit-index: card.suit-index;
                             face-up: card.face-up;
                             highlight-kind: card.highlight-kind;
                             highlight-color: Theme.rarity-color(card.highlight-tier);
-                            y: card.highlight-kind == 1 ? -10px
-                             : card.highlight-kind == 2 ? -5px
+                            y: card.highlight-kind == 1 ? Theme.s(-10px)
+                             : card.highlight-kind == 2 ? Theme.s(-5px)
                              : 0px;
                             opacity: card.dealt ? 1.0 : 0.0;
 
@@ -320,8 +320,8 @@ export component ActiveTableView inherits Rectangle {
 
         property <length> table-cx: table-rail.x + table-rail.width / 2;
         property <length> table-cy: table-rail.y + table-rail.height / 2;
-        property <length> orbit-rx: table-rail.width / 2 + 78px;
-        property <length> orbit-ry: table-rail.height / 2 + 64px;
+        property <length> orbit-rx: table-rail.width / 2 + Theme.s(78px);
+        property <length> orbit-ry: table-rail.height / 2 + Theme.s(64px);
 
         // Symmetric vertical seat badges around the poker table perimeter
         for seat in root.seats : TableSeatBadge {
@@ -418,8 +418,8 @@ export component ActiveTableView inherits Rectangle {
         if root.show-hole-dock : hand-dock := Rectangle {
             property <bool> any-hovered: left-card.hovered || right-card.hovered;
 
-            width: 240px;
-            height: 156px;
+            width: Theme.s(240px);
+            height: Theme.s(156px);
             x: (parent.width - self.width) / 2;
             y: parent.height - self.height - 12px;
             background: transparent;
@@ -427,19 +427,19 @@ export component ActiveTableView inherits Rectangle {
             // Subtle helper label below/behind cards
             Text {
                 x: 0px;
-                y: parent.height - 18px;
+                y: parent.height - Theme.s(18px);
                 width: parent.width;
                 text: root.hole-dock-owner + (root.hole-revealed ? " • Click to hide" : " • Click to flip");
                 color: Theme.text-muted;
-                font-size: 11px;
+                font-size: Theme.s(11px);
                 horizontal-alignment: center;
             }
 
             left-card := PlayingCard {
-                width: 90px;
-                height: 126px;
-                x: 38px;
-                y: self.hovered ? -12px : (hand-dock.any-hovered ? 4px : 10px);
+                width: Theme.s(90px);
+                height: Theme.s(126px);
+                x: Theme.s(38px);
+                y: self.hovered ? Theme.s(-12px) : (hand-dock.any-hovered ? Theme.s(4px) : Theme.s(10px));
                 rank: root.hole-left.rank;
                 suit: root.hole-left.suit;
                 suit-index: root.hole-left.suit-index;
@@ -456,10 +456,10 @@ export component ActiveTableView inherits Rectangle {
             }
 
             right-card := PlayingCard {
-                width: 90px;
-                height: 126px;
-                x: 110px;
-                y: self.hovered ? -12px : (hand-dock.any-hovered ? 4px : 10px);
+                width: Theme.s(90px);
+                height: Theme.s(126px);
+                x: Theme.s(110px);
+                y: self.hovered ? Theme.s(-12px) : (hand-dock.any-hovered ? Theme.s(4px) : Theme.s(10px));
                 rank: root.hole-right.rank;
                 suit: root.hole-right.suit;
                 suit-index: root.hole-right.suit-index;
@@ -478,10 +478,10 @@ export component ActiveTableView inherits Rectangle {
 
         // Bottom-Left: Interactive Scrollable LLM Thinking Box (append-only, never flashes away)
         if root.show-llm-thoughts && root.llm-thinking-visible : Rectangle {
-            width: root.llm-thinking-expanded ? 348px : 226px;
+            width: root.llm-thinking-expanded ? Theme.s(348px) : Theme.s(226px);
             height: root.llm-thinking-expanded
-                ? (root.llm-thinking-reasoning != "" ? 186px : 112px)
-                : 38px;
+                ? (root.llm-thinking-reasoning != "" ? Theme.s(186px) : Theme.s(112px))
+                : Theme.s(38px);
             x: 20px;
             y: parent.height - self.height - 16px;
             border-radius: 12px;
@@ -645,8 +645,8 @@ export component ActiveTableView inherits Rectangle {
 
         // Bottom-Right: Compact Action Panel (Fold, Check/Call, Bet/Raise + slider & presets)
         action-panel := Rectangle {
-            width: 310px;
-            height: 136px;
+            width: Theme.s(310px);
+            height: Theme.s(136px);
             x: parent.width - self.width - 20px;
             y: parent.height - self.height - 16px;
             border-radius: 12px;

@@ -1748,6 +1748,7 @@ impl ActiveTableController {
             ui.set_shuffle_style(opts.shuffle_style.as_i32());
             ui.set_sound_volume(opts.sound_volume.as_i32());
             ui.set_ui_scale(opts.ui_scale.as_i32());
+            ui.global::<crate::Theme>().set_ui_scale(opts.ui_scale.factor());
             ui.set_show_llm_thoughts(opts.show_llm_thoughts);
             sync_api_key_status_to_ui(ui, &opts);
         }
@@ -1823,24 +1824,17 @@ impl ActiveTableController {
             });
         }
 
-        // Options: Proportional UI Scale Slider (80%..=130%)
+        // Options: Proportional UI Scale (80%..=130%) via pure-Slint Theme.ui-scale
+        // Never touches Winit OS window size/DPI, keeping fullscreen & maximized mode rock-solid.
         {
             let ui_weak = ui.as_weak();
             let options = self.options.clone();
-            let base_scale = Rc::new(Cell::new(0.0f32));
             ui.on_set_ui_scale(move |percent| {
                 let scale = UiScale::from_i32(percent);
                 options.borrow_mut().ui_scale = scale;
                 if let Some(ui) = ui_weak.upgrade() {
-                    if base_scale.get() <= 0.0 {
-                        let detected = ui.window().scale_factor();
-                        base_scale.set(if detected > 0.1 { detected } else { 1.0 });
-                    }
                     ui.set_ui_scale(scale.as_i32());
-                    ui.window()
-                        .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
-                            scale_factor: base_scale.get() * scale.factor(),
-                        });
+                    ui.global::<crate::Theme>().set_ui_scale(scale.factor());
                 }
             });
         }

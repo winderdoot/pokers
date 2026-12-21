@@ -46,6 +46,8 @@ export component OptionsModal inherits Rectangle {
     in property <bool> api-key-ok: false;
 
     in-out property <bool> api-dialog-open: false;
+    property <int> drag-ui-scale: root.ui-scale;
+    property <bool> is-dragging-scale: false;
 
     callback select-payout-pacing(int);
     callback select-shuffle-style(int);
@@ -68,7 +70,7 @@ export component OptionsModal inherits Rectangle {
     }
 
     Rectangle {
-        width: 440px;
+        width: min(parent.width - 32px, Theme.s(440px));
         height: self.preferred-height;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -269,7 +271,7 @@ export component OptionsModal inherits Rectangle {
                 }
             }
 
-            // Proportional UI Scale Slider (80%..=130%)
+            // Proportional UI Scale Slider (80%..=130%) — applies cleanly on release or button click
             VerticalLayout {
                 spacing: 6px;
 
@@ -279,16 +281,66 @@ export component OptionsModal inherits Rectangle {
                     Text {
                         text: "UI Scale";
                         color: Theme.text-primary;
-                        font-size: 12px;
+                        font-size: Theme.s(12px);
                         font-weight: 700;
                         vertical-alignment: center;
                     }
 
                     HorizontalLayout {
-                        spacing: 8px;
+                        spacing: 6px;
+
+                        Rectangle {
+                            width: 24px;
+                            height: 22px;
+                            border-radius: 5px;
+                            background: minus-touch.has-hover ? Theme.surface-hover : Theme.bg-dark;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            Text {
+                                text: "−";
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            minus-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    UiAudio.button-clicked();
+                                    root.is-dragging-scale = false;
+                                    root.select-ui-scale(max(80, root.ui-scale - 5));
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: 24px;
+                            height: 22px;
+                            border-radius: 5px;
+                            background: plus-touch.has-hover ? Theme.surface-hover : Theme.bg-dark;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            Text {
+                                text: "+";
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            plus-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    UiAudio.button-clicked();
+                                    root.is-dragging-scale = false;
+                                    root.select-ui-scale(min(130, root.ui-scale + 5));
+                                }
+                            }
+                        }
 
                         if root.ui-scale != 100 : Rectangle {
-                            height: 20px;
+                            height: 22px;
                             border-radius: 5px;
                             background: reset-scale-touch.has-hover ? Theme.surface-hover : Theme.bg-dark;
                             border-width: 1px;
@@ -310,16 +362,19 @@ export component OptionsModal inherits Rectangle {
                                 mouse-cursor: pointer;
                                 clicked => {
                                     UiAudio.button-clicked();
+                                    root.is-dragging-scale = false;
                                     root.select-ui-scale(100);
                                 }
                             }
                         }
 
                         Text {
-                            text: root.ui-scale + "%";
-                            color: Theme.accent;
-                            font-size: 12px;
+                            text: (root.is-dragging-scale ? root.drag-ui-scale : root.ui-scale) + "%";
+                            color: root.is-dragging-scale ? Theme.accent-amber : Theme.accent;
+                            font-size: Theme.s(12px);
                             font-weight: 700;
+                            min-width: 38px;
+                            horizontal-alignment: right;
                             vertical-alignment: center;
                         }
                     }
@@ -331,13 +386,24 @@ export component OptionsModal inherits Rectangle {
                     step: 5;
                     value: root.ui-scale;
                     height: 26px;
-                    changed(val) => { root.select-ui-scale(round(val)); }
+                    changed(val) => {
+                        root.is-dragging-scale = true;
+                        root.drag-ui-scale = round(val);
+                    }
+                    released(val) => {
+                        root.is-dragging-scale = false;
+                        UiAudio.button-clicked();
+                        root.select-ui-scale(round(val));
+                    }
                 }
 
                 Text {
-                    text: "Scales the entire interface proportionally (80% – 130%).";
-                    color: Theme.text-muted;
+                    text: root.is-dragging-scale
+                        ? "Release to apply " + root.drag-ui-scale + "% scale."
+                        : "Scales the interface proportionally (80% – 130%) without affecting fullscreen.";
+                    color: root.is-dragging-scale ? Theme.accent-amber : Theme.text-muted;
                     font-size: 11px;
+                    wrap: word-wrap;
                 }
             }
 

@@ -287,8 +287,8 @@ export component TableSetupView inherits Rectangle {
 
         // Reusable oval emerald-felt poker table
         table-rail := PokerTableSurface {
-            width: min(parent.width * 0.68, 820px);
-            height: min(parent.height * 0.56, 390px);
+            width: min(parent.width * 0.72, Theme.s(820px));
+            height: min(parent.height * 0.58, Theme.s(390px));
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
 
@@ -341,8 +341,8 @@ export component TableSetupView inherits Rectangle {
         // Anchor coordinates glued directly to table-rail so resizing is instant and fullscreen stays tight
         property <length> table-cx: table-rail.x + table-rail.width / 2;
         property <length> table-cy: table-rail.y + table-rail.height / 2;
-        property <length> orbit-rx: table-rail.width / 2 + 56px;
-        property <length> orbit-ry: table-rail.height / 2 + 56px;
+        property <length> orbit-rx: table-rail.width / 2 + Theme.s(56px);
+        property <length> orbit-ry: table-rail.height / 2 + Theme.s(56px);
 
         // Dynamic circular seats positioned evenly around the table perimeter
         for seat[idx] in root.seats : Rectangle {
@@ -351,8 +351,8 @@ export component TableSetupView inherits Rectangle {
             animate anim-ox { duration: 240ms; easing: ease-out; }
             animate anim-oy { duration: 240ms; easing: ease-out; }
 
-            width: 124px;
-            height: 98px;
+            width: Theme.s(124px);
+            height: Theme.s(98px);
             x: canvas.table-cx + anim-ox * canvas.orbit-rx - self.width / 2;
             y: canvas.table-cy + anim-oy * canvas.orbit-ry - self.height / 2;
             background: transparent;
@@ -368,13 +368,13 @@ export component TableSetupView inherits Rectangle {
                         assigned: seat.assigned;
                         selected: idx == root.selected-seat-index;
                         hovered: seat-touch.has-hover;
-                        diameter: 58px;
+                        diameter: Theme.s(58px);
                     }
                 }
 
                 // Compact name & role title plate
                 Rectangle {
-                    height: 32px;
+                    height: Theme.s(32px);
                     border-radius: 7px;
                     background: #10151ce6;
                     border-width: 1px;

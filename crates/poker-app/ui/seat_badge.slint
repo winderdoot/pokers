@@ -4,8 +4,8 @@ import { SeatAvatar } from "seat_icons.slint";
 component MiniCardBack inherits Rectangle {
     in property <angle> card-rotation: 0deg;
 
-    width: 22px;
-    height: 31px;
+    width: Theme.s(22px);
+    height: Theme.s(31px);
     border-radius: 3.5px;
     background: #f8fafc;
     drop-shadow-blur: 5px;
@@ -38,8 +38,8 @@ component MiniCardBack inherits Rectangle {
 component SeatInfoPlate inherits Rectangle {
     in property <SeatData> seat;
 
-    width: 128px;
-    height: 54px;
+    width: Theme.s(128px);
+    height: Theme.s(54px);
     border-radius: 9px;
     background: seat.is-winner ? #13281d
               : seat.is-pot-eligible ? #262015
@@ -70,7 +70,7 @@ component SeatInfoPlate inherits Rectangle {
         Text {
             text: seat.name;
             color: Theme.text-primary;
-            font-size: 11px;
+            font-size: Theme.s(11px);
             font-weight: 700;
             horizontal-alignment: center;
             overflow: elide;
@@ -81,13 +81,13 @@ component SeatInfoPlate inherits Rectangle {
             Text {
                 text: "$" + seat.chips;
                 color: Theme.accent;
-                font-size: 11px;
+                font-size: Theme.s(11px);
                 font-weight: 700;
             }
             Text {
                 text: seat.is-pot-eligible ? "In Pot" : seat.role-label;
                 color: seat.is-pot-eligible ? Theme.brass : Theme.text-muted;
-                font-size: 9px;
+                font-size: Theme.s(9px);
                 font-weight: seat.is-pot-eligible ? 700 : 400;
                 overflow: elide;
             }
@@ -98,7 +98,7 @@ component SeatInfoPlate inherits Rectangle {
             color: seat.is-winner ? Theme.accent
                  : seat.is-thinking ? Theme.accent-amber
                  : Theme.accent-blue;
-            font-size: 10px;
+            font-size: Theme.s(10px);
             font-weight: seat.is-winner ? 700 : 600;
             horizontal-alignment: center;
             overflow: elide;
@@ -139,8 +139,8 @@ component SeatInfoPlate inherits Rectangle {
 component SeatAvatarCluster inherits Rectangle {
     in property <SeatData> seat;
 
-    width: 78px;
-    height: 48px;
+    width: Theme.s(78px);
+    height: Theme.s(48px);
     background: transparent;
 
     SeatAvatar {
@@ -149,15 +149,15 @@ component SeatAvatarCluster inherits Rectangle {
         role: seat.role;
         assigned: seat.assigned;
         selected: seat.is-active;
-        diameter: 46px;
+        diameter: Theme.s(46px);
     }
 
     // Tucked mini hidden cards beside the portrait
     Rectangle {
-        x: parent.width - 30px;
-        y: seat.has-cards ? 12px : 4px;
-        width: 30px;
-        height: 32px;
+        x: parent.width - Theme.s(30px);
+        y: seat.has-cards ? Theme.s(12px) : Theme.s(4px);
+        width: Theme.s(30px);
+        height: Theme.s(32px);
         background: transparent;
         opacity: seat.has-cards ? 1.0 : 0.0;
 
@@ -186,8 +186,8 @@ export component TableSeatBadge inherits Rectangle {
 
     property <bool> is-bottom-edge: seat.orbit-y > 0.35;
 
-    width: 132px;
-    height: 110px;
+    width: Theme.s(132px);
+    height: Theme.s(110px);
     background: transparent;
 
     if !root.is-bottom-edge : VerticalLayout {

@@ -12,8 +12,8 @@ component FeltShowcase inherits Rectangle {
 
     // Centered stadium/oval table frame that scales proportionally with the right pane
     table-rail := Rectangle {
-        property <length> box-w: min(parent.width, 580px);
-        property <length> box-h: min(parent.height, 440px);
+        property <length> box-w: min(parent.width, Theme.s(580px));
+        property <length> box-h: min(parent.height, Theme.s(440px));
 
         width: box-w;
         height: box-h;
@@ -56,13 +56,15 @@ component FeltShowcase inherits Rectangle {
             property <length> cy: self.height / 2;
 
             c0 := PlayingCard {
+                width: Theme.s(84px);
+                height: Theme.s(118px);
                 rank: "A";
                 suit: "♠";
                 suit-index: 0;
                 face-up: root.card-spades-up;
                 interactive: true;
-                x: felt.cx - 126px;
-                y: self.hovered ? felt.cy - 66px : felt.cy - 50px;
+                x: felt.cx - Theme.s(126px);
+                y: self.hovered ? felt.cy - Theme.s(66px) : felt.cy - Theme.s(50px);
                 card-rotation: -14deg;
                 card-scale: self.hovered ? 1.12 : 1.04;
                 animate y { duration: 160ms; easing: ease-out; }
@@ -70,13 +72,15 @@ component FeltShowcase inherits Rectangle {
             }
 
             c1 := PlayingCard {
+                width: Theme.s(84px);
+                height: Theme.s(118px);
                 rank: "K";
                 suit: "♥";
                 suit-index: 1;
                 face-up: root.card-hearts-up;
                 interactive: true;
-                x: felt.cx - 70px;
-                y: self.hovered ? felt.cy - 80px : felt.cy - 64px;
+                x: felt.cx - Theme.s(70px);
+                y: self.hovered ? felt.cy - Theme.s(80px) : felt.cy - Theme.s(64px);
                 card-rotation: -5deg;
                 card-scale: self.hovered ? 1.12 : 1.04;
                 animate y { duration: 160ms; easing: ease-out; }
@@ -84,13 +88,15 @@ component FeltShowcase inherits Rectangle {
             }
 
             c2 := PlayingCard {
+                width: Theme.s(84px);
+                height: Theme.s(118px);
                 rank: "Q";
                 suit: "♦";
                 suit-index: 2;
                 face-up: root.card-diamonds-up;
                 interactive: true;
-                x: felt.cx - 14px;
-                y: self.hovered ? felt.cy - 80px : felt.cy - 64px;
+                x: felt.cx - Theme.s(14px);
+                y: self.hovered ? felt.cy - Theme.s(80px) : felt.cy - Theme.s(64px);
                 card-rotation: 5deg;
                 card-scale: self.hovered ? 1.12 : 1.04;
                 animate y { duration: 160ms; easing: ease-out; }
@@ -98,13 +104,15 @@ component FeltShowcase inherits Rectangle {
             }
 
             c3 := PlayingCard {
+                width: Theme.s(84px);
+                height: Theme.s(118px);
                 rank: "J";
                 suit: "♣";
                 suit-index: 3;
                 face-up: root.card-clubs-up;
                 interactive: true;
-                x: felt.cx + 42px;
-                y: self.hovered ? felt.cy - 66px : felt.cy - 50px;
+                x: felt.cx + Theme.s(42px);
+                y: self.hovered ? felt.cy - Theme.s(66px) : felt.cy - Theme.s(50px);
                 card-rotation: 14deg;
                 card-scale: self.hovered ? 1.12 : 1.04;
                 animate y { duration: 160ms; easing: ease-out; }
@@ -170,7 +178,7 @@ export component LauncherView inherits Rectangle {
                     text: "Poker Table\nSimulator";
                     font-family: "Georgia";
                     color: Theme.text-primary;
-                    font-size: 46px;
+                    font-size: Theme.s(44px);
                     font-weight: 700;
                     letter-spacing: -0.5px;
                 }
@@ -178,7 +186,7 @@ export component LauncherView inherits Rectangle {
                 Text {
                     text: "Local tables and bot simulations in Rust.";
                     color: Theme.text-muted;
-                    font-size: 15px;
+                    font-size: Theme.s(15px);
                     wrap: word-wrap;
                 }
             }
@@ -440,22 +448,28 @@ export component LauncherView inherits Rectangle {
         }
     }
 
-    // Required Slint Royalty-Free attribution widget (standard AboutSlint badge)
+    // Required Slint Royalty-Free attribution widget (auto-sized cleanly to AboutSlint's bounds)
     Rectangle {
-        width: 132px;
-        height: 54px;
+        width: slint-badge-box.preferred-width;
+        height: slint-badge-box.preferred-height;
         x: parent.width - self.width - 20px;
         y: parent.height - self.height - 16px;
-        border-radius: 9px;
-        background: #0d1117cc;
+        border-radius: 10px;
+        background: #0d1117dd;
         border-width: 1px;
         border-color: Theme.border-subtle;
+        clip: true;
 
-        AboutSlint {
-            width: 116px;
-            height: 42px;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+        slint-badge-box := HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+
+            AboutSlint {
+                preferred-width: Theme.s(128px);
+                preferred-height: Theme.s(56px);
+            }
         }
     }
 }
