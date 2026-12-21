@@ -96,7 +96,8 @@ export component TableChipMarker inherits Rectangle {
     }
 }
 
-/// Stacked card deck on the felt (matches the 72x102 community card slot size).
+/// Stacked card deck on the felt: base sits flush with the 72x102 community card slots
+/// while the top card rises 4px upward off the felt with layered shadows for 3D depth.
 export component TableDeckStack inherits Rectangle {
     in property <DeckPoseData> pose;
     in property <length> table-cx;
@@ -112,24 +113,50 @@ export component TableDeckStack inherits Rectangle {
     visible: pose.visible;
     transform-scale: pose.scale;
 
-    // Subtle 3D deck stack depth layers
-    CardBackGraphic {
-        x: 0px;
-        y: 5px;
-        width: parent.width;
-        height: parent.height;
-    }
-
-    CardBackGraphic {
-        x: 0px;
-        y: 2.5px;
-        width: parent.width;
-        height: parent.height;
-    }
-
-    CardBackGraphic {
+    // Outer ambient shadow cast onto the felt
+    Rectangle {
         x: 0px;
         y: 0px;
+        width: parent.width;
+        height: parent.height;
+        border-radius: 7px;
+        background: #00000001;
+        drop-shadow-blur: 22px;
+        drop-shadow-color: #00000066;
+        drop-shadow-offset-y: 8px;
+    }
+
+    // Cardstock base sitting flush with the 72x102 slot footprint + crisp contact shadow
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        border-radius: 7px;
+        background: #cbd5e1;
+        border-width: 1px;
+        border-color: #94a3b8;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: #00000099;
+        drop-shadow-offset-y: 3px;
+    }
+
+    // Mid-stack cardstock ridge
+    Rectangle {
+        x: 0px;
+        y: -2px;
+        width: parent.width;
+        height: parent.height;
+        border-radius: 7px;
+        background: #e2e8f0;
+        border-width: 1px;
+        border-color: #cbd5e1;
+    }
+
+    // Top card back rising 4px upward off the felt
+    CardBackGraphic {
+        x: 0px;
+        y: -4px;
         width: parent.width;
         height: parent.height;
     }
@@ -166,12 +193,12 @@ export component FlyingBoardCard inherits Rectangle {
     in property <length> half-w;
     in property <length> half-h;
     in property <float> deck-x-norm: -0.64;
-    in property <float> deck-y-norm: 0.08;
+    in property <float> deck-y-norm: 0.105;
 
     property <length> start-x: root.table-cx + root.deck-x-norm * root.half-w;
-    property <length> start-y: root.table-cy + root.deck-y-norm * root.half-h;
+    property <length> start-y: root.table-cy + root.deck-y-norm * root.half-h - 4px;
     property <length> end-x: root.table-cx + (reveal.slot-index - 2) * 82px;
-    property <length> end-y: root.table-cy + 14px;
+    property <length> end-y: root.table-cy + 21px;
 
     width: 72px;
     height: 102px;

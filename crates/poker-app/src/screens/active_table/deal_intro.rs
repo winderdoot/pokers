@@ -31,7 +31,7 @@ const BOARD_CARD_FLIGHT_SECS: f32 = 0.50;
 
 /// Resting position of the 72x102 deck directly to the left of the 5 community card slots.
 pub const REST_DECK_X_NORM: f32 = -0.64;
-pub const REST_DECK_Y_NORM: f32 = 0.08;
+pub const REST_DECK_Y_NORM: f32 = 0.105;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DealStage {
