@@ -1,8 +1,10 @@
 use slint::SharedString;
 
 use crate::animations::CardAnimation;
+use crate::animations::casino_wash::CasinoWashAnimation;
 use crate::animations::easing::{arch, ease_in_out_cubic, ease_out_cubic, lerp, segment};
 use crate::animations::grand_shuffle::GrandShuffleAnimation;
+use crate::animations::quick_cut::QuickCutAnimation;
 use crate::animations::riffle_shuffle::RiffleShuffleAnimation;
 use crate::animations::timeline::{Stage, StageTimeline};
 use crate::models::options::ShuffleStyle;
@@ -10,6 +12,8 @@ use crate::models::seat::seat_orbit;
 use crate::{DealingCardData, DeckPoseData, TableMarkerData};
 
 const RIFFLE_PLAYBACK_RATE: f32 = 1.45;
+const QUICK_CUT_PLAYBACK_RATE: f32 = 1.25;
+const CASINO_WASH_PLAYBACK_RATE: f32 = 1.35;
 const GRAND_PLAYBACK_RATE: f32 = 1.65;
 const DEAL_CARD_STAGGER_SECS: f32 = 0.14;
 const DEAL_CARD_FLIGHT_SECS: f32 = 0.24;
@@ -104,6 +108,18 @@ impl DealIntroSequencer {
             ShuffleStyle::Riffle => {
                 let anim: Box<dyn CardAnimation> = Box::new(RiffleShuffleAnimation::new());
                 let dur = anim.duration_secs() / RIFFLE_PLAYBACK_RATE;
+                stages.push(Stage::timed(DealStage::Shuffle, dur));
+                Some(anim)
+            }
+            ShuffleStyle::QuickCut => {
+                let anim: Box<dyn CardAnimation> = Box::new(QuickCutAnimation::new());
+                let dur = anim.duration_secs() / QUICK_CUT_PLAYBACK_RATE;
+                stages.push(Stage::timed(DealStage::Shuffle, dur));
+                Some(anim)
+            }
+            ShuffleStyle::CasinoWash => {
+                let anim: Box<dyn CardAnimation> = Box::new(CasinoWashAnimation::new());
+                let dur = anim.duration_secs() / CASINO_WASH_PLAYBACK_RATE;
                 stages.push(Stage::timed(DealStage::Shuffle, dur));
                 Some(anim)
             }
@@ -217,11 +233,11 @@ impl DealIntroSequencer {
                 let anim_elapsed = stage_t * anim.duration_secs();
 
                 // Reuse the exact CardAnimation choreography; only scale and anchor differ by style:
-                // - Riffle plays compactly right at the dealer's felt spot.
-                // - Grand plays across the felt center and glides the gathered deck to the dealer at the end.
+                // - Riffle & QuickCut play compactly right at the dealer's felt spot.
+                // - CasinoWash & Grand play across the felt center and glide to the dealer at the end.
                 let (pos_scale_x, pos_scale_y, offset_x, offset_y) = match self.shuffle_style {
-                    ShuffleStyle::Riffle => (0.55, 0.55, dx, dy),
-                    ShuffleStyle::Grand => {
+                    ShuffleStyle::Riffle | ShuffleStyle::QuickCut => (0.55, 0.55, dx, dy),
+                    ShuffleStyle::CasinoWash | ShuffleStyle::Grand => {
                         let carry_t = ease_in_out_cubic(segment(stage_t, 0.86, 1.0));
                         (0.92, 0.88, lerp(0.0, dx, carry_t), lerp(0.0, dy, carry_t))
                     }
@@ -394,6 +410,18 @@ mod tests {
         assert!(intro.is_active());
         assert!(intro.speed_up_on_click());
         assert!(!intro.is_active());
+    }
+
+    #[test]
+    fn quick_cut_and_casino_wash_reuse_catalog_animations() {
+        for style in [ShuffleStyle::QuickCut, ShuffleStyle::CasinoWash] {
+            let mut intro = DealIntroSequencer::default();
+            intro.start(0, &[1, 0], 2, Some(0), style);
+            assert!(intro.is_active());
+            assert!(intro.tick(0.3));
+            assert!(!intro.deck_pose().visible);
+            assert_eq!(intro.dealing_cards().len(), 24);
+        }
     }
 
     #[test]

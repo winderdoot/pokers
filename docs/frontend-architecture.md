@@ -9,14 +9,23 @@ Guidelines for organizing Rust code in the Slint desktop frontend (`crates/poker
 ```text
 crates/poker-app/src/
 ├── main.rs                    # Thin composition root (~30–50 lines)
+├── animations/                # Shared CardAnimation catalog & StageTimeline
+│   ├── mod.rs                 # CardAnimation trait, catalog(), easing helpers
+│   ├── timeline.rs            # Generic StageTimeline<T> for multi-stage UI sequences
+│   ├── riffle_shuffle.rs      # RiffleShuffleAnimation (default shuffle)
+│   ├── quick_cut.rs           # QuickCutAnimation
+│   ├── casino_wash.rs         # CasinoWashAnimation
+│   └── grand_shuffle.rs       # GrandShuffleAnimation
 ├── models/                    # Shared UI state, enums, and Slint adapters
 │   ├── mod.rs
 │   ├── card.rs                # CardData helpers & deck builders
+│   ├── options.rs             # GameOptions (PayoutPacing, ShuffleStyle, BotThinkDelay)
 │   └── seat.rs                # SeatRole, SeatState, SeatRoster & oval layout math
 └── screens/                   # One controller module per screen with Rust logic
     ├── mod.rs
     ├── table_setup.rs         # Mirrors ui/table_setup.slint
-    ├── active_table.rs        # Mirrors ui/active_table.slint
+    ├── active_table/          # Active Table controller, deal intro, showdown, payouts
+    ├── animation_viewer.rs    # Mirrors ui/animation_viewer.slint
     └── deck_viewer.rs         # Mirrors ui/deck_viewer.slint
 ```
 
@@ -45,3 +54,8 @@ crates/poker-app/src/
 - Always capture `ui.as_weak()` (never a strong `AppWindow` handle) inside Slint callbacks to prevent reference cycles.
 - Keep `Rc<RefCell<...>>` handles scoped inside the controller that owns them (or passed explicitly into `Controller::new(...)` when shared across screens, such as `SeatRoster`).
 - When a screen updates individual items in a Slint list in-place (like flipping one card in `DeckViewerController`), hold an `Rc<VecModel<T>>` and use `set_row_data` instead of rebuilding the entire model.
+
+### 5. Keep Animation Viewer & Active Table Shuffles Synced (Single Source of Truth)
+- Every deck shuffle animation must implement `CardAnimation` in `crates/poker-app/src/animations/` and be registered in `animations::catalog()`.
+- Both the **Animation Viewer** (`screens/animation_viewer.rs`) and the **Active Table** (`screens/active_table/deal_intro.rs`) must consume the exact same `CardAnimation` implementations—never duplicate shuffle choreography in Slint or screen controllers. Only card/position scale and table anchor offset should differ between the two views.
+- Whenever a new shuffle animation is added to `animations::catalog()`, expose it in `ShuffleStyle` (`models/options.rs`), `OptionsModal` (`ui/options_modal.slint`), and `DealIntroSequencer` so both screens stay in sync.

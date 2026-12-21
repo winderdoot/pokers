@@ -1,4 +1,6 @@
+pub mod casino_wash;
 pub mod grand_shuffle;
+pub mod quick_cut;
 pub mod riffle_shuffle;
 pub mod timeline;
 
@@ -44,10 +46,13 @@ pub trait CardAnimation {
     fn sample(&self, card_index: usize, elapsed_secs: f32) -> CardTransform;
 }
 
-/// Returns the catalog of prepared animations available to the Animation Viewer.
+/// Returns the catalog of prepared animations available to both the Animation Viewer
+/// and the Active Table's shuffle options.
 pub fn catalog() -> Vec<Box<dyn CardAnimation>> {
     vec![
         Box::new(riffle_shuffle::RiffleShuffleAnimation::new()),
+        Box::new(quick_cut::QuickCutAnimation::new()),
+        Box::new(casino_wash::CasinoWashAnimation::new()),
         Box::new(grand_shuffle::GrandShuffleAnimation::new()),
     ]
 }

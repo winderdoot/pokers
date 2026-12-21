@@ -35,6 +35,10 @@ pub enum ShuffleStyle {
     /// Two-pass casino riffle shuffle (`RiffleShuffleAnimation`).
     #[default]
     Riffle,
+    /// Crisp casino table cut (`QuickCutAnimation`).
+    QuickCut,
+    /// Classic poker-room felt wash scramble (`CasinoWashAnimation`).
+    CasinoWash,
     /// Multi-act Grand Shuffle (`GrandShuffleAnimation`).
     Grand,
     /// Skip the shuffle animation and deal immediately.
@@ -45,15 +49,19 @@ impl ShuffleStyle {
     pub fn as_i32(self) -> i32 {
         match self {
             Self::Riffle => 0,
-            Self::Grand => 1,
-            Self::Off => 2,
+            Self::QuickCut => 1,
+            Self::CasinoWash => 2,
+            Self::Grand => 3,
+            Self::Off => 4,
         }
     }
 
     pub fn from_i32(value: i32) -> Self {
         match value {
-            1 => Self::Grand,
-            2 => Self::Off,
+            1 => Self::QuickCut,
+            2 => Self::CasinoWash,
+            3 => Self::Grand,
+            4 => Self::Off,
             _ => Self::Riffle,
         }
     }
@@ -120,6 +128,8 @@ mod tests {
         assert_eq!(PayoutPacing::from_i32(99), PayoutPacing::AutoSlow);
 
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Riffle.as_i32()), ShuffleStyle::Riffle);
+        assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::QuickCut.as_i32()), ShuffleStyle::QuickCut);
+        assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::CasinoWash.as_i32()), ShuffleStyle::CasinoWash);
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Grand.as_i32()), ShuffleStyle::Grand);
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Off.as_i32()), ShuffleStyle::Off);
         assert_eq!(ShuffleStyle::from_i32(42), ShuffleStyle::Riffle);
