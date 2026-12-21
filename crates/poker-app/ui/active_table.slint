@@ -1,5 +1,5 @@
 import { Slider, ScrollView } from "std-widgets.slint";
-import { Theme, UiAudio, SeatData, CardData, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
+import { Theme, UiAudio, SeatData, CardData, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData, LlmThoughtItem } from "theme.slint";
 import { PlayingCard } from "playing_card.slint";
 import { PokerTableSurface } from "poker_table.slint";
 import { TableSeatBadge } from "seat_badge.slint";
@@ -114,9 +114,14 @@ export component ActiveTableView inherits Rectangle {
     in property <bool> llm-thinking-visible: false;
     in property <string> llm-thinking-speaker: "";
     in property <string> llm-thinking-model: "";
+    in property <string> llm-thinking-action: "";
     in property <string> llm-thinking-text: "";
+    in property <string> llm-thinking-reasoning: "";
     in property <bool> llm-thinking-streaming: false;
+    in property <[LlmThoughtItem]> llm-thought-history;
     in-out property <bool> llm-thinking-expanded: true;
+    in-out property <bool> llm-inspector-open: false;
+    in-out property <int> selected-thought-index: 0;
 
     in-out property <bool> hole-revealed: false;
     in property <bool> actions-enabled: false;
@@ -140,6 +145,7 @@ export component ActiveTableView inherits Rectangle {
     callback speed-up-deal();
     callback hole-cards-flipped();
     callback open-options();
+    callback set-llm-inspector-open(bool);
 
     background: Theme.bg-dark;
 
@@ -470,14 +476,16 @@ export component ActiveTableView inherits Rectangle {
             }
         }
 
-        // Bottom-Left: Interactive Live LLM Thinking Box (animates & updates in real time)
+        // Bottom-Left: Interactive Scrollable LLM Thinking Box (append-only, never flashes away)
         if root.show-llm-thoughts && root.llm-thinking-visible : Rectangle {
-            width: root.llm-thinking-expanded ? 316px : 210px;
-            height: root.llm-thinking-expanded ? max(84px, llm-box-content.preferred-height) : 36px;
+            width: root.llm-thinking-expanded ? 348px : 226px;
+            height: root.llm-thinking-expanded
+                ? (root.llm-thinking-reasoning != "" ? 186px : 112px)
+                : 38px;
             x: 20px;
             y: parent.height - self.height - 16px;
             border-radius: 12px;
-            background: #121822ee;
+            background: #121822f0;
             border-width: 1.5px;
             border-color: root.llm-thinking-streaming ? Theme.accent-amber : #f59e0b66;
             drop-shadow-blur: root.llm-thinking-streaming ? 22px : 12px;
@@ -486,7 +494,7 @@ export component ActiveTableView inherits Rectangle {
             animate height { duration: 180ms; easing: ease-out; }
             animate border-color { duration: 200ms; easing: ease-out; }
 
-            llm-box-content := VerticalLayout {
+            VerticalLayout {
                 padding: 10px;
                 spacing: 6px;
 
@@ -507,7 +515,10 @@ export component ActiveTableView inherits Rectangle {
                         }
 
                         Text {
-                            text: root.llm-thinking-speaker + (root.llm-thinking-streaming ? " • Thinking..." : " • Thought");
+                            text: root.llm-thinking-speaker
+                                + (root.llm-thinking-streaming ? " • Thinking..."
+                                   : root.llm-thinking-action != "" ? (" • " + root.llm-thinking-action)
+                                   : " • Thought");
                             color: Theme.accent-amber;
                             font-size: 11px;
                             font-weight: 700;
@@ -516,39 +527,110 @@ export component ActiveTableView inherits Rectangle {
                         }
                     }
 
-                    Rectangle {
-                        height: 18px;
-                        border-radius: 5px;
-                        background: llm-toggle-touch.has-hover ? Theme.surface-hover : #ffffff12;
+                    HorizontalLayout {
+                        spacing: 4px;
 
-                        HorizontalLayout {
-                            padding-left: 6px;
-                            padding-right: 6px;
-                            Text {
-                                text: root.llm-thinking-expanded ? "Hide" : "Show";
-                                color: Theme.text-muted;
-                                font-size: 10px;
-                                font-weight: 600;
-                                vertical-alignment: center;
+                        Rectangle {
+                            height: 20px;
+                            border-radius: 5px;
+                            background: llm-expand-touch.has-hover ? #f59e0b33 : #f59e0b1a;
+                            border-width: 1px;
+                            border-color: #f59e0b55;
+
+                            HorizontalLayout {
+                                padding-left: 7px;
+                                padding-right: 7px;
+                                Text {
+                                    text: "Expand";
+                                    color: Theme.accent-amber;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            llm-expand-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    UiAudio.button-clicked();
+                                    root.selected-thought-index = 0;
+                                    root.llm-inspector-open = true;
+                                    root.set-llm-inspector-open(true);
+                                }
                             }
                         }
 
-                        llm-toggle-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                UiAudio.button-clicked();
-                                root.llm-thinking-expanded = !root.llm-thinking-expanded;
+                        Rectangle {
+                            height: 20px;
+                            border-radius: 5px;
+                            background: llm-toggle-touch.has-hover ? Theme.surface-hover : #ffffff12;
+
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 6px;
+                                Text {
+                                    text: root.llm-thinking-expanded ? "Hide" : "Show";
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            llm-toggle-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    UiAudio.button-clicked();
+                                    root.llm-thinking-expanded = !root.llm-thinking-expanded;
+                                }
                             }
                         }
                     }
                 }
 
-                if root.llm-thinking-expanded : Text {
-                    text: root.llm-thinking-text != ""
-                        ? (root.llm-thinking-text + (root.llm-thinking-streaming ? " ▍" : ""))
-                        : "Analyzing pot odds and opponent ranges...";
+                // Final summary thought (pinned cleanly at top when ready)
+                if root.llm-thinking-expanded && root.llm-thinking-text != "" : Text {
+                    text: root.llm-thinking-text + (root.llm-thinking-streaming && root.llm-thinking-reasoning == "" ? " ▍" : "");
                     color: Theme.text-primary;
-                    font-size: 12px;
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+
+                // Scrollable append-only reasoning pane inside the compact box
+                if root.llm-thinking-expanded && root.llm-thinking-reasoning != "" : Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: 7px;
+                    background: #0a0e14cc;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    clip: true;
+
+                    ScrollView {
+                        width: 100%;
+                        height: 100%;
+                        content-width: 306px;
+
+                        VerticalLayout {
+                            padding: 7px;
+                            alignment: start;
+
+                            Text {
+                                width: 292px;
+                                text: root.llm-thinking-reasoning + (root.llm-thinking-streaming ? " ▍" : "");
+                                color: Theme.text-secondary;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                // Calm placeholder before first tokens arrive
+                if root.llm-thinking-expanded && root.llm-thinking-text == "" && root.llm-thinking-reasoning == "" : Text {
+                    text: "Analyzing pot odds and opponent ranges... ▍";
+                    color: Theme.text-secondary;
+                    font-size: 11.5px;
                     wrap: word-wrap;
                 }
 
@@ -719,6 +801,272 @@ export component ActiveTableView inherits Rectangle {
                                 if root.actions-enabled && root.can-bet-or-raise {
                                     UiAudio.button-clicked();
                                     root.action-bet-or-raise(round(root.raise-amount));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Expanded LLM Thought Inspector Modal (pauses bot turns while open)
+    if root.llm-inspector-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #00000099;
+
+        TouchArea {
+            clicked => {
+                root.llm-inspector-open = false;
+                root.set-llm-inspector-open(false);
+            }
+        }
+
+        Rectangle {
+            width: min(parent.width - 48px, 720px);
+            height: min(parent.height - 56px, 540px);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 14px;
+            background: Theme.surface;
+            border-width: 1.5px;
+            border-color: Theme.accent-amber;
+            drop-shadow-blur: 32px;
+            drop-shadow-color: #000000dd;
+
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: "LLM Thought Inspector";
+                            color: Theme.text-primary;
+                            font-size: 17px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "Bot turns are paused while inspecting • Click Close to resume";
+                            color: Theme.accent-amber;
+                            font-size: 11px;
+                        }
+                    }
+                    SmallToolbarButton {
+                        label: "Close";
+                        y: (parent.height - self.height) / 2;
+                        clicked => {
+                            root.llm-inspector-open = false;
+                            root.set-llm-inspector-open(false);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+                    spacing: 12px;
+
+                    // Left sidebar: scrollable history of recent LLM turns (newest first)
+                    Rectangle {
+                        width: 204px;
+                        border-radius: 10px;
+                        background: Theme.bg-dark;
+                        border-width: 1px;
+                        border-color: Theme.border-subtle;
+                        clip: true;
+
+                        ScrollView {
+                            width: 100%;
+                            height: 100%;
+                            content-width: 186px;
+
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 5px;
+                                alignment: start;
+
+                                if root.llm-thought-history.length == 0 : Text {
+                                    text: "No completed turns yet.";
+                                    color: Theme.text-muted;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+
+                                for item[idx] in root.llm-thought-history : Rectangle {
+                                    height: 48px;
+                                    border-radius: 7px;
+                                    background: idx == root.selected-thought-index
+                                        ? #f59e0b26
+                                        : (hist-touch.has-hover ? Theme.surface-hover : #ffffff05);
+                                    border-width: 1px;
+                                    border-color: idx == root.selected-thought-index
+                                        ? Theme.accent-amber
+                                        : transparent;
+
+                                    VerticalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: item.speaker + " • " + item.action-label;
+                                            color: idx == root.selected-thought-index ? Theme.accent-amber : Theme.text-primary;
+                                            font-size: 11px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: item.header;
+                                            color: Theme.text-muted;
+                                            font-size: 10px;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    hist-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            UiAudio.button-clicked();
+                                            root.selected-thought-index = idx;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Right detail pane: Final Thought + Full Scrollable Chain of Thought
+                    detail-pane := Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 10px;
+                        background: Theme.bg-dark;
+                        border-width: 1px;
+                        border-color: Theme.border-subtle;
+                        clip: true;
+
+                        property <bool> has-selection: root.selected-thought-index >= 0 && root.selected-thought-index < root.llm-thought-history.length;
+                        property <string> detail-speaker: has-selection ? root.llm-thought-history[root.selected-thought-index].speaker : root.llm-thinking-speaker;
+                        property <string> detail-header: has-selection ? root.llm-thought-history[root.selected-thought-index].header : (root.llm-thinking-streaming ? "Live turn in progress..." : "");
+                        property <string> detail-model: has-selection ? root.llm-thought-history[root.selected-thought-index].model : root.llm-thinking-model;
+                        property <string> detail-action: has-selection ? root.llm-thought-history[root.selected-thought-index].action-label : root.llm-thinking-action;
+                        property <string> detail-final: has-selection ? root.llm-thought-history[root.selected-thought-index].final-thought : root.llm-thinking-text;
+                        property <string> detail-reasoning: has-selection ? root.llm-thought-history[root.selected-thought-index].reasoning : root.llm-thinking-reasoning;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 8px;
+
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    Text {
+                                        text: detail-pane.detail-speaker + (detail-pane.detail-header != "" ? (" — " + detail-pane.detail-header) : "");
+                                        color: Theme.text-primary;
+                                        font-size: 14px;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: detail-pane.detail-model;
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                if detail-pane.detail-action != "" : Rectangle {
+                                    height: 24px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 12px;
+                                    background: #22c55e24;
+                                    border-width: 1px;
+                                    border-color: Theme.accent;
+
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        Text {
+                                            text: detail-pane.detail-action;
+                                            color: Theme.accent;
+                                            font-size: 11px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Highlighted Final Thought card
+                            if detail-pane.detail-final != "" : Rectangle {
+                                border-radius: 8px;
+                                background: #f59e0b16;
+                                border-width: 1px;
+                                border-color: #f59e0b55;
+
+                                VerticalLayout {
+                                    padding: 10px;
+                                    spacing: 4px;
+                                    Text {
+                                        text: "FINAL THOUGHT";
+                                        color: Theme.accent-amber;
+                                        font-size: 9px;
+                                        font-weight: 800;
+                                    }
+                                    Text {
+                                        text: detail-pane.detail-final;
+                                        color: Theme.text-primary;
+                                        font-size: 12.5px;
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "FULL CHAIN OF THOUGHT";
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                font-weight: 700;
+                            }
+
+                            Rectangle {
+                                vertical-stretch: 1;
+                                border-radius: 8px;
+                                background: #0a0e14;
+                                border-width: 1px;
+                                border-color: Theme.border-subtle;
+                                clip: true;
+
+                                ScrollView {
+                                    width: 100%;
+                                    height: 100%;
+                                    content-width: 420px;
+
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        alignment: start;
+
+                                        Text {
+                                            width: 400px;
+                                            text: detail-pane.detail-reasoning != ""
+                                                ? detail-pane.detail-reasoning
+                                                : "This model did not emit separate chain-of-thought reasoning tokens (only the final thought above).";
+                                            color: Theme.text-secondary;
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
                                 }
                             }
                         }

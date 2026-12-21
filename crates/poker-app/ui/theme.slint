@@ -65,6 +65,16 @@ export struct FreeModelItem {
     tier: string,
 }
 
+export struct LlmThoughtItem {
+    header: string,
+    speaker: string,
+    model: string,
+    action-label: string,
+    final-thought: string,
+    reasoning: string,
+    is-fallback: bool,
+}
+
 export struct SeatData {
     id: int,
     name: string,

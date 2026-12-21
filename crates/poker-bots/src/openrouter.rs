@@ -61,22 +61,32 @@ struct StreamDelta {
     reasoning_content: Option<String>,
 }
 
-/// Calls OpenRouter for a poker decision, streaming partial `"thought"` updates to `on_thought`
-/// as SSE tokens arrive. Always returns a guaranteed-legal [`LlmDecision`] (falling back to
-/// [`TightAggressiveBot`] if the API key is missing, rate-limited, or unparseable).
+/// Incremental live update emitted while an OpenRouter LLM turn is streaming.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LlmStreamUpdate {
+    /// Full append-only chain-of-thought reasoning accumulated so far (never truncated).
+    Reasoning(String),
+    /// Concise final `"thought"` extracted from the JSON content stream.
+    FinalThought(String),
+}
+
+/// Calls OpenRouter for a poker decision, streaming both full chain-of-thought reasoning and
+/// final JSON `"thought"` updates to `on_update` as SSE tokens arrive. Always returns a
+/// guaranteed-legal [`LlmDecision`] (falling back to [`TightAggressiveBot`] on errors).
 pub fn decide_with_openrouter<F>(
     view: &PlayerView,
     req: &OpenRouterRequest,
     rng: &mut dyn RngCore,
-    mut on_thought: F,
+    mut on_update: F,
 ) -> LlmDecision
 where
-    F: FnMut(&str),
+    F: FnMut(LlmStreamUpdate),
 {
     let Some(legal) = view.legal_actions else {
         return LlmDecision {
             action: PlayerAction::Check,
             thought: String::new(),
+            reasoning: String::new(),
             used_fallback: false,
             fallback_note: None,
         };
@@ -177,7 +187,8 @@ where
         let reader = BufReader::new(response.into_body().into_reader());
         let mut accumulated = String::new();
         let mut accumulated_reasoning = String::new();
-        let mut last_emitted = String::new();
+        let mut last_emitted_thought = String::new();
+        let mut last_emitted_reasoning_len = 0usize;
 
         for line in reader.lines().map_while(Result::ok) {
             let trimmed = line.trim();
@@ -200,18 +211,15 @@ where
                         }
                     }
                 }
-                if let Some(thought) = extract_streaming_thought(&accumulated) {
-                    if thought != last_emitted {
-                        last_emitted.clone_from(&thought);
-                        on_thought(&thought);
-                    }
-                } else if !accumulated_reasoning.is_empty() {
-                    // Stream a compact tail of reasoning tokens live while waiting for JSON content.
-                    let preview = compact_reasoning_preview(&accumulated_reasoning);
-                    if !preview.is_empty() && preview != last_emitted {
-                        last_emitted.clone_from(&preview);
-                        on_thought(&preview);
-                    }
+                if accumulated_reasoning.len() > last_emitted_reasoning_len {
+                    last_emitted_reasoning_len = accumulated_reasoning.len();
+                    on_update(LlmStreamUpdate::Reasoning(accumulated_reasoning.clone()));
+                }
+                if let Some(thought) = extract_streaming_thought(&accumulated)
+                    && thought != last_emitted_thought
+                {
+                    last_emitted_thought.clone_from(&thought);
+                    on_update(LlmStreamUpdate::FinalThought(thought));
                 }
             }
         }
@@ -233,6 +241,9 @@ where
         let reasoning = delta
             .and_then(|d| d.reasoning.or(d.reasoning_content))
             .unwrap_or_default();
+        if !reasoning.is_empty() {
+            on_update(LlmStreamUpdate::Reasoning(reasoning.clone()));
+        }
         (content, reasoning)
     };
 
@@ -242,17 +253,17 @@ where
         full_text.as_str()
     };
 
+    let clean_reasoning = reasoning_text.trim().to_string();
+
     match parse_llm_response(parse_source, legal) {
-        Ok((action, mut thought)) => {
-            if thought.is_empty() && !reasoning_text.is_empty() {
-                thought = compact_reasoning_preview(&reasoning_text);
-            }
+        Ok((action, thought)) => {
             if !thought.is_empty() {
-                on_thought(&thought);
+                on_update(LlmStreamUpdate::FinalThought(thought.clone()));
             }
             LlmDecision {
                 action,
                 thought,
+                reasoning: clean_reasoning,
                 used_fallback: false,
                 fallback_note: None,
             }
@@ -269,26 +280,13 @@ where
     }
 }
 
-fn compact_reasoning_preview(raw: &str) -> String {
-    let single_line: String = raw
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let chars: Vec<char> = single_line.chars().collect();
-    if chars.len() <= 160 {
-        single_line
-    } else {
-        let tail: String = chars[chars.len() - 157..].iter().collect();
-        format!("...{tail}")
-    }
-}
-
 fn fallback_decision(view: &PlayerView, rng: &mut dyn RngCore, reason: String) -> LlmDecision {
     let mut fallback = TightAggressiveBot::new("Fallback");
     let action = fallback.decide(view, rng);
     LlmDecision {
         action,
         thought: String::new(),
+        reasoning: String::new(),
         used_fallback: true,
         fallback_note: Some(reason),
     }

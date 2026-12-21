@@ -22,7 +22,7 @@ pub use catalog::{
 pub use env_config::{
     ApiKeyStatus, DEFAULT_API_KEY_NAME, DEFAULT_ENV_FILE_PATH, EnvKeyConfig, resolve_api_key,
 };
-pub use openrouter::{OpenRouterRequest, decide_with_openrouter};
+pub use openrouter::{LlmStreamUpdate, OpenRouterRequest, decide_with_openrouter};
 pub use parser::LlmDecision;
 pub use prompt::LlmPersona;
 

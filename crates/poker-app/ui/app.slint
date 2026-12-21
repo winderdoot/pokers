@@ -1,4 +1,4 @@
-import { Theme, UiAudio, SeatData, FreeModelItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
+import { Theme, UiAudio, SeatData, FreeModelItem, LlmThoughtItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
 import { LauncherView } from "launcher.slint";
 import { TableSetupView } from "table_setup.slint";
 import { ActiveTableView } from "active_table.slint";
@@ -6,7 +6,7 @@ import { DeckViewerView } from "deck_viewer.slint";
 import { AnimationViewerView } from "animation_viewer.slint";
 import { OptionsModal } from "options_modal.slint";
 
-export { UiAudio, SeatData, FreeModelItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData }
+export { UiAudio, SeatData, FreeModelItem, LlmThoughtItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData }
 
 export component AppWindow inherits Window {
     title: "Poker Table Simulator";
@@ -74,8 +74,11 @@ export component AppWindow inherits Window {
     in property <bool> llm-thinking-visible: false;
     in property <string> llm-thinking-speaker: "";
     in property <string> llm-thinking-model: "";
+    in property <string> llm-thinking-action: "";
     in property <string> llm-thinking-text: "";
+    in property <string> llm-thinking-reasoning: "";
     in property <bool> llm-thinking-streaming: false;
+    in property <[LlmThoughtItem]> llm-thought-history;
     in property <[string]> hand-log;
     in property <string> table-headline: "Texas Hold'em";
     in property <bool> can-next-hand: false;
@@ -112,6 +115,7 @@ export component AppWindow inherits Window {
     callback set-sound-volume(int);
     callback set-show-llm-thoughts(bool);
     callback save-api-key-config(string, string);
+    callback set-llm-inspector-open(bool);
     callback toggle-deck-card(int);
     callback set-all-deck-cards(bool);
     callback select-animation(int);
@@ -193,8 +197,11 @@ export component AppWindow inherits Window {
         llm-thinking-visible: root.llm-thinking-visible;
         llm-thinking-speaker: root.llm-thinking-speaker;
         llm-thinking-model: root.llm-thinking-model;
+        llm-thinking-action: root.llm-thinking-action;
         llm-thinking-text: root.llm-thinking-text;
+        llm-thinking-reasoning: root.llm-thinking-reasoning;
         llm-thinking-streaming: root.llm-thinking-streaming;
+        llm-thought-history: root.llm-thought-history;
         hole-revealed <=> root.hole-revealed;
 
         actions-enabled: root.actions-enabled;
@@ -217,6 +224,7 @@ export component AppWindow inherits Window {
         speed-up-deal => { root.speed-up-deal(); }
         hole-cards-flipped => { root.hole-cards-flipped(); }
         open-options => { root.options-modal-open = true; }
+        set-llm-inspector-open(open) => { root.set-llm-inspector-open(open); }
     }
 
     if current-screen == 3 : DeckViewerView {

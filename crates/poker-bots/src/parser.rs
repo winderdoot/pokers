@@ -3,11 +3,14 @@
 use poker_engine::{LegalActions, PlayerAction};
 use serde::Deserialize;
 
-/// Outcome of an LLM bot decision (including fallback diagnostics for the Hand Log).
+/// Outcome of an LLM bot decision (including full reasoning and fallback diagnostics).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LlmDecision {
     pub action: PlayerAction,
+    /// Concise final summary emitted by the model in JSON `"thought"`.
     pub thought: String,
+    /// Full, untruncated chain-of-thought reasoning (for reasoning models).
+    pub reasoning: String,
     pub used_fallback: bool,
     pub fallback_note: Option<String>,
 }

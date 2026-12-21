@@ -8,8 +8,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use poker_bots::{
-    CallingStationBot, EquitySharkBot, LlmDecision, LlmPersona, ManiacBot, NitBot,
-    OpenRouterRequest, PushFoldBot, RandomBot, TightAggressiveBot, TiltBot, TrapperBot,
+    CallingStationBot, EquitySharkBot, LlmDecision, LlmPersona, LlmStreamUpdate, ManiacBot,
+    NitBot, OpenRouterRequest, PushFoldBot, RandomBot, TightAggressiveBot, TiltBot, TrapperBot,
     decide_with_openrouter, resolve_api_key,
 };
 use poker_engine::{
@@ -38,11 +38,12 @@ use crate::screens::active_table::showdown::{
 };
 use crate::{
     AppWindow, BoardRevealCardData, CardData, DealingCardData, DeckPoseData, FlyingChipData,
-    PotData, ShowdownHandData, TableMarkerData,
+    LlmThoughtItem, PotData, ShowdownHandData, TableMarkerData,
 };
 
 const RESOLUTION_FRAME_INTERVAL_MS: u64 = 16;
 const MAX_HAND_LOG_ENTRIES: usize = 200;
+const MAX_LLM_THOUGHT_HISTORY: usize = 30;
 
 fn default_blind_schedule() -> BlindSchedule {
     BlindSchedule::new(vec![
@@ -86,44 +87,65 @@ struct LlmSeatConfig {
     persona: LlmPersona,
 }
 
+#[derive(Debug, Clone)]
+pub struct LlmThoughtEntry {
+    pub header: String,
+    pub speaker: String,
+    pub model: String,
+    pub action_label: String,
+    pub final_thought: String,
+    pub reasoning: String,
+    pub is_fallback: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LlmThinkingState {
     pub visible: bool,
     pub speaker: String,
     pub model: String,
-    pub target_text: String,
-    pub displayed_chars: usize,
+    pub action_label: String,
+    pub final_thought: String,
+    pub reasoning: String,
     pub streaming: bool,
+    pub inspector_open: bool,
+    pub history: Vec<LlmThoughtEntry>,
+    pub history_version: u64,
 }
 
 impl LlmThinkingState {
-    pub fn displayed_text(&self) -> String {
-        if self.target_text.is_empty() {
-            return String::new();
-        }
-        self.target_text
-            .chars()
-            .take(self.displayed_chars)
-            .collect()
-    }
-
-    pub fn advance_typewriter(&mut self, chars_per_tick: usize) -> bool {
-        let total = self.target_text.chars().count();
-        if self.displayed_chars < total {
-            self.displayed_chars = (self.displayed_chars + chars_per_tick).min(total);
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn clear(&mut self) {
+    pub fn clear_current(&mut self) {
         self.visible = false;
         self.speaker.clear();
         self.model.clear();
-        self.target_text.clear();
-        self.displayed_chars = 0;
+        self.action_label.clear();
+        self.final_thought.clear();
+        self.reasoning.clear();
         self.streaming = false;
+    }
+
+    pub fn clear_all(&mut self) {
+        self.clear_current();
+        self.inspector_open = false;
+        self.history.clear();
+        self.history_version = self.history_version.wrapping_add(1);
+    }
+
+    pub fn push_history(&mut self, entry: LlmThoughtEntry) {
+        self.history.insert(0, entry);
+        if self.history.len() > MAX_LLM_THOUGHT_HISTORY {
+            self.history.truncate(MAX_LLM_THOUGHT_HISTORY);
+        }
+        self.history_version = self.history_version.wrapping_add(1);
+    }
+}
+
+fn format_llm_action_label(action: PlayerAction) -> String {
+    match action {
+        PlayerAction::Fold => "Fold".to_string(),
+        PlayerAction::Check => "Check".to_string(),
+        PlayerAction::Call => "Call".to_string(),
+        PlayerAction::Bet(a) => format!("Bet ${a}"),
+        PlayerAction::Raise(to) => format!("Raise ${to}"),
     }
 }
 
@@ -265,7 +287,7 @@ impl ActiveTableState {
         self.llm_seats = llm_seats;
         self.turn_generation = self.turn_generation.wrapping_add(1);
         self.llm_in_flight_gen = None;
-        self.llm_thinking.clear();
+        self.llm_thinking.clear_all();
         self.table = Some(table);
         self.hand_log.clear();
         self.hand_log_version = self.hand_log_version.wrapping_add(1);
@@ -280,7 +302,7 @@ impl ActiveTableState {
         self.resolution.clear();
         self.turn_generation = self.turn_generation.wrapping_add(1);
         self.llm_in_flight_gen = None;
-        self.llm_thinking.clear();
+        self.llm_thinking.clear_current();
 
         self.start_next_hand(roster);
     }
@@ -316,7 +338,7 @@ impl ActiveTableState {
         self.resolution.clear();
         self.turn_generation = self.turn_generation.wrapping_add(1);
         self.llm_in_flight_gen = None;
-        self.llm_thinking.clear();
+        self.llm_thinking.clear_current();
 
         if let Ok(events) = table.start_hand(&mut self.rng) {
             self.ingest_events(&events);
@@ -494,14 +516,13 @@ impl ActiveTableState {
         let seed = self.rng.next_u64();
 
         self.llm_in_flight_gen = Some(self.turn_generation);
-        self.llm_thinking = LlmThinkingState {
-            visible: true,
-            speaker,
-            model: cfg.model_id.clone(),
-            target_text: String::new(),
-            displayed_chars: 0,
-            streaming: true,
-        };
+        self.llm_thinking.visible = true;
+        self.llm_thinking.speaker = speaker;
+        self.llm_thinking.model = cfg.model_id.clone();
+        self.llm_thinking.action_label.clear();
+        self.llm_thinking.final_thought.clear();
+        self.llm_thinking.reasoning.clear();
+        self.llm_thinking.streaming = true;
         if let Some(slot) = self.seat_statuses.get_mut(seat) {
             *slot = "Thinking...".to_string();
         }
@@ -521,22 +542,44 @@ impl ActiveTableState {
         ))
     }
 
-    /// Updates the live streaming thought text if `generation` matches the active turn.
-    pub fn update_llm_thought(&mut self, generation: u64, text: String) -> bool {
+    /// Applies an incremental live streaming update (full reasoning or final thought).
+    pub fn update_llm_stream(&mut self, generation: u64, update: LlmStreamUpdate) -> bool {
         if generation != self.turn_generation || self.llm_in_flight_gen != Some(generation) {
             return false;
         }
-        self.llm_thinking.target_text = text;
+        match update {
+            LlmStreamUpdate::Reasoning(text) => self.llm_thinking.reasoning = text,
+            LlmStreamUpdate::FinalThought(text) => self.llm_thinking.final_thought = text,
+        }
         true
     }
 
-    /// Advances the smooth typewriter animation in the thinking box.
-    pub fn tick_llm_thinking_animation(&mut self) -> bool {
-        self.llm_thinking.advance_typewriter(4)
+    pub fn set_llm_inspector_open(&mut self, open: bool) {
+        self.llm_thinking.inspector_open = open;
+    }
+
+    pub fn is_llm_inspector_open(&self) -> bool {
+        self.llm_thinking.inspector_open
     }
 
     pub fn llm_thinking(&self) -> &LlmThinkingState {
         &self.llm_thinking
+    }
+
+    pub fn llm_thought_history_vec(&self) -> Vec<LlmThoughtItem> {
+        self.llm_thinking
+            .history
+            .iter()
+            .map(|e| LlmThoughtItem {
+                header: SharedString::from(e.header.as_str()),
+                speaker: SharedString::from(e.speaker.as_str()),
+                model: SharedString::from(e.model.as_str()),
+                action_label: SharedString::from(e.action_label.as_str()),
+                final_thought: SharedString::from(e.final_thought.as_str()),
+                reasoning: SharedString::from(e.reasoning.as_str()),
+                is_fallback: e.is_fallback,
+            })
+            .collect()
     }
 
     /// Completes an asynchronous OpenRouter LLM turn if `generation` still matches.
@@ -552,15 +595,48 @@ impl ActiveTableState {
         }
         self.llm_in_flight_gen = None;
         self.llm_thinking.streaming = false;
-        if !decision.thought.is_empty() {
-            self.llm_thinking.target_text = decision.thought.clone();
-            self.llm_thinking.displayed_chars = decision.thought.chars().count();
+
+        let action_label = format_llm_action_label(decision.action);
+        self.llm_thinking.action_label = action_label.clone();
+
+        let final_thought = if !decision.thought.is_empty() {
+            decision.thought.clone()
         } else if let Some(ref note) = decision.fallback_note {
-            self.llm_thinking.target_text = note.clone();
-            self.llm_thinking.displayed_chars = note.chars().count();
-        }
+            note.clone()
+        } else {
+            String::new()
+        };
+        let reasoning = if !decision.reasoning.is_empty() {
+            decision.reasoning.clone()
+        } else {
+            self.llm_thinking.reasoning.clone()
+        };
+        self.llm_thinking.final_thought = final_thought.clone();
+        self.llm_thinking.reasoning = reasoning.clone();
 
         let name = self.seat_name(seat);
+        let (hand_num, street_label) = self
+            .table
+            .as_ref()
+            .map(|t| {
+                let st = t
+                    .player_view(seat)
+                    .street
+                    .map_or("Preflop".to_string(), |s| s.to_string());
+                (t.hand_number(), st)
+            })
+            .unwrap_or((0, "Preflop".to_string()));
+
+        self.llm_thinking.push_history(LlmThoughtEntry {
+            header: format!("Hand #{hand_num} • {street_label}"),
+            speaker: name.clone(),
+            model: self.llm_thinking.model.clone(),
+            action_label,
+            final_thought,
+            reasoning,
+            is_fallback: decision.used_fallback,
+        });
+
         if let Some(note) = decision.fallback_note {
             self.push_log(format!("⚠ {name} fallback: {note}"));
         } else if self.options.borrow().show_llm_thoughts && !decision.thought.is_empty() {
@@ -1176,6 +1252,8 @@ struct ActiveTableUiModels {
     community_cards: Rc<VecModel<CardData>>,
     hand_log: Rc<VecModel<SharedString>>,
     synced_log_version: Cell<u64>,
+    llm_thought_history: Rc<VecModel<LlmThoughtItem>>,
+    synced_thought_version: Cell<u64>,
 }
 
 impl ActiveTableUiModels {
@@ -1190,6 +1268,8 @@ impl ActiveTableUiModels {
             community_cards: Rc::new(VecModel::default()),
             hand_log: Rc::new(VecModel::default()),
             synced_log_version: Cell::new(u64::MAX),
+            llm_thought_history: Rc::new(VecModel::default()),
+            synced_thought_version: Cell::new(u64::MAX),
         }
     }
 
@@ -1202,6 +1282,7 @@ impl ActiveTableUiModels {
         ui.set_board_reveal_cards(ModelRc::from(self.board_reveal_cards.clone()));
         ui.set_community_cards(ModelRc::from(self.community_cards.clone()));
         ui.set_hand_log(ModelRc::from(self.hand_log.clone()));
+        ui.set_llm_thought_history(ModelRc::from(self.llm_thought_history.clone()));
     }
 }
 
@@ -1307,8 +1388,14 @@ fn sync_active_table_to_ui(
     ui.set_llm_thinking_visible(thinking.visible);
     ui.set_llm_thinking_speaker(SharedString::from(thinking.speaker.as_str()));
     ui.set_llm_thinking_model(SharedString::from(thinking.model.as_str()));
-    ui.set_llm_thinking_text(SharedString::from(thinking.displayed_text()));
+    ui.set_llm_thinking_action(SharedString::from(thinking.action_label.as_str()));
+    ui.set_llm_thinking_text(SharedString::from(thinking.final_thought.as_str()));
+    ui.set_llm_thinking_reasoning(SharedString::from(thinking.reasoning.as_str()));
     ui.set_llm_thinking_streaming(thinking.streaming);
+    if models.synced_thought_version.get() != thinking.history_version {
+        models.llm_thought_history.set_vec(state.llm_thought_history_vec());
+        models.synced_thought_version.set(thinking.history_version);
+    }
 
     match state.phase() {
         Some(TablePhase::BetweenHands) => {
@@ -1425,7 +1512,10 @@ fn start_animation_timer_if_needed(
 }
 
 enum LlmWorkerMsg {
-    Thought { generation: u64, text: String },
+    Stream {
+        generation: u64,
+        update: LlmStreamUpdate,
+    },
     Done {
         generation: u64,
         seat: usize,
@@ -1433,7 +1523,7 @@ enum LlmWorkerMsg {
     },
 }
 
-const LLM_POLL_INTERVAL_MS: u64 = 40;
+const LLM_POLL_INTERVAL_MS: u64 = 60;
 
 fn sync_api_key_status_to_ui(ui: &AppWindow, options: &GameOptions) {
     let (_, status) = resolve_api_key(&options.env_config);
@@ -1454,6 +1544,12 @@ fn schedule_bot_timer_if_needed(
     state: &Rc<RefCell<ActiveTableState>>,
     sound: &Rc<SoundEngine>,
 ) {
+    // Pause upcoming bot turns while the user is reading in the expanded Thought Inspector.
+    if state.borrow().is_llm_inspector_open() {
+        bot_timer.stop();
+        return;
+    }
+
     // 1. Check if an OpenRouter LLM seat is up to act.
     if state.borrow().is_llm_turn() {
         let maybe_req = {
@@ -1472,11 +1568,8 @@ fn schedule_bot_timer_if_needed(
         std::thread::spawn(move || {
             let mut rng = StdRng::seed_from_u64(seed);
             let tx_stream = tx.clone();
-            let decision = decide_with_openrouter(&view, &req, &mut rng, move |thought| {
-                let _ = tx_stream.send(LlmWorkerMsg::Thought {
-                    generation,
-                    text: thought.to_string(),
-                });
+            let decision = decide_with_openrouter(&view, &req, &mut rng, move |update| {
+                let _ = tx_stream.send(LlmWorkerMsg::Stream { generation, update });
             });
             let _ = tx.send(LlmWorkerMsg::Done {
                 generation,
@@ -1498,12 +1591,12 @@ fn schedule_bot_timer_if_needed(
             Duration::from_millis(LLM_POLL_INTERVAL_MS),
             move || {
                 let mut completed: Option<(u64, usize, LlmDecision)> = None;
-                let mut thought_updated = false;
+                let mut stream_updated = false;
                 while let Ok(msg) = rx.try_recv() {
                     match msg {
-                        LlmWorkerMsg::Thought { generation, text } => {
-                            if state.borrow_mut().update_llm_thought(generation, text) {
-                                thought_updated = true;
+                        LlmWorkerMsg::Stream { generation, update } => {
+                            if state.borrow_mut().update_llm_stream(generation, update) {
+                                stream_updated = true;
                             }
                         }
                         LlmWorkerMsg::Done {
@@ -1552,15 +1645,11 @@ fn schedule_bot_timer_if_needed(
                     return;
                 }
 
-                // Animate the thinking box smoothly (typewriter reveal of streamed text).
-                let animated = state.borrow_mut().tick_llm_thinking_animation();
-                if (thought_updated || animated)
-                    && let Some(ui) = ui_weak.upgrade()
-                {
-                    let thinking = state.borrow();
-                    ui.set_llm_thinking_text(SharedString::from(
-                        thinking.llm_thinking().displayed_text(),
-                    ));
+                if stream_updated && let Some(ui) = ui_weak.upgrade() {
+                    let s = state.borrow();
+                    let thinking = s.llm_thinking();
+                    ui.set_llm_thinking_text(SharedString::from(thinking.final_thought.as_str()));
+                    ui.set_llm_thinking_reasoning(SharedString::from(thinking.reasoning.as_str()));
                 }
             },
         );
@@ -1772,6 +1861,36 @@ impl ActiveTableController {
             let sound = self.sound.clone();
             ui.on_hole_cards_flipped(move || {
                 sound.play(SoundCue::CardFlip);
+            });
+        }
+
+        // Expanded LLM Thought Inspector open/close (pauses bot turns while reading, resumes on close)
+        {
+            let ui_weak = ui.as_weak();
+            let models = self.ui_models.clone();
+            let roster = self.roster.clone();
+            let state = self.state.clone();
+            let sound = self.sound.clone();
+            let bot_timer = self.bot_timer.clone();
+            let resolution_timer = self.resolution_timer.clone();
+            ui.on_set_llm_inspector_open(move |open| {
+                state.borrow_mut().set_llm_inspector_open(open);
+                if open {
+                    // Only stop the sync timer if no LLM network call is actively in flight.
+                    if state.borrow().llm_in_flight_gen.is_none() {
+                        bot_timer.stop();
+                    }
+                } else {
+                    schedule_bot_timer_if_needed(
+                        &bot_timer,
+                        &resolution_timer,
+                        &ui_weak,
+                        &models,
+                        &roster,
+                        &state,
+                        &sound,
+                    );
+                }
             });
         }
 
@@ -2200,5 +2319,32 @@ mod tests {
         ));
         let total_chips: i32 = roster.seats().iter().map(|s| s.chips).sum();
         assert_eq!(total_chips, DEFAULT_STARTING_CHIPS * 2);
+    }
+
+    #[test]
+    fn llm_thought_history_preserves_full_reasoning_and_inspector_pause_flag() {
+        let mut state = ActiveTableState::with_seed(11, default_opts());
+        assert!(!state.is_llm_inspector_open());
+        state.set_llm_inspector_open(true);
+        assert!(state.is_llm_inspector_open());
+
+        for i in 0..(MAX_LLM_THOUGHT_HISTORY + 5) {
+            state.llm_thinking.push_history(LlmThoughtEntry {
+                header: format!("Hand #{i} • Flop"),
+                speaker: "AI 2".to_string(),
+                model: "openrouter/free".to_string(),
+                action_label: "Call".to_string(),
+                final_thought: format!("Summary {i}"),
+                reasoning: format!("Full untruncated chain of thought #{i}"),
+                is_fallback: false,
+            });
+        }
+        assert_eq!(state.llm_thinking().history.len(), MAX_LLM_THOUGHT_HISTORY);
+        assert_eq!(state.llm_thinking().history[0].final_thought, "Summary 34");
+        assert!(
+            state.llm_thinking().history[0]
+                .reasoning
+                .contains("Full untruncated chain of thought #34")
+        );
     }
 }
