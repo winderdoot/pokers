@@ -1,4 +1,5 @@
 pub mod payouts;
+pub mod showdown;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,16 +14,21 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use crate::models::card::{card_to_slint, empty_card_slot, format_card_pretty};
+use crate::models::card::{
+    card_to_slint, card_to_slint_highlighted, empty_card_slot, format_card_pretty,
+};
+use crate::models::options::{GameOptions, PayoutPacing};
 use crate::models::seat::{DEFAULT_STARTING_CHIPS, SeatRole, SeatRoster};
 use crate::screens::active_table::payouts::{
-    PayoutAnimator, PotDescriptor, PotKind, SeatNetOutcome, compute_seat_net_outcomes,
-    describe_pots, to_slint_pots,
+    PotDescriptor, PotKind, SeatNetOutcome, compute_seat_net_outcomes, describe_pots,
 };
-use crate::{AppWindow, CardData, FlyingChipData, PotData};
+use crate::screens::active_table::showdown::{
+    HandResolutionSequencer, ShowdownEntry, StageBannerState, WinnerSpotlightState,
+};
+use crate::{AppWindow, CardData, FlyingChipData, PotData, ShowdownHandData};
 
 const BOT_STEP_DELAY_MS: u64 = 400;
-const PAYOUT_FRAME_INTERVAL_MS: u64 = 16;
+const RESOLUTION_FRAME_INTERVAL_MS: u64 = 16;
 const MAX_HAND_LOG_ENTRIES: usize = 200;
 
 fn default_blind_schedule() -> BlindSchedule {
@@ -61,50 +67,50 @@ pub struct ActiveTableState {
     table: Option<Table<TexasHoldem>>,
     bots: Vec<Option<Box<dyn Bot>>>,
     rng: StdRng,
+    options: Rc<RefCell<GameOptions>>,
     hand_log: Vec<String>,
     seat_statuses: Vec<String>,
     viewer_seat: Option<usize>,
     hand_awards: Vec<(usize, Vec<(usize, u64)>)>,
+    hand_showdowns: Vec<ShowdownEntry>,
     seat_net_outcomes: Vec<Option<SeatNetOutcome>>,
     selected_pot: Option<usize>,
-    payout_animator: PayoutAnimator,
-}
-
-impl Default for ActiveTableState {
-    fn default() -> Self {
-        Self::new()
-    }
+    resolution: HandResolutionSequencer,
 }
 
 impl ActiveTableState {
-    pub fn new() -> Self {
+    pub fn new(options: Rc<RefCell<GameOptions>>) -> Self {
         Self {
             table: None,
             bots: Vec::new(),
             rng: StdRng::from_os_rng(),
+            options,
             hand_log: Vec::new(),
             seat_statuses: Vec::new(),
             viewer_seat: None,
             hand_awards: Vec::new(),
+            hand_showdowns: Vec::new(),
             seat_net_outcomes: Vec::new(),
             selected_pot: None,
-            payout_animator: PayoutAnimator::default(),
+            resolution: HandResolutionSequencer::default(),
         }
     }
 
     #[cfg(test)]
-    pub fn with_seed(seed: u64) -> Self {
+    pub fn with_seed(seed: u64, options: Rc<RefCell<GameOptions>>) -> Self {
         Self {
             table: None,
             bots: Vec::new(),
             rng: StdRng::seed_from_u64(seed),
+            options,
             hand_log: Vec::new(),
             seat_statuses: Vec::new(),
             viewer_seat: None,
             hand_awards: Vec::new(),
+            hand_showdowns: Vec::new(),
             seat_net_outcomes: Vec::new(),
             selected_pot: None,
-            payout_animator: PayoutAnimator::default(),
+            resolution: HandResolutionSequencer::default(),
         }
     }
 
@@ -135,8 +141,9 @@ impl ActiveTableState {
         self.table = Some(table);
         self.hand_log.clear();
         self.hand_awards.clear();
+        self.hand_showdowns.clear();
         self.selected_pot = None;
-        self.payout_animator.clear();
+        self.resolution.clear();
 
         self.start_next_hand(roster);
     }
@@ -162,8 +169,9 @@ impl ActiveTableState {
             *outcome = None;
         }
         self.hand_awards.clear();
+        self.hand_showdowns.clear();
         self.selected_pot = None;
-        self.payout_animator.clear();
+        self.resolution.clear();
 
         if let Ok(events) = table.start_hand(&mut self.rng) {
             self.ingest_events(&events);
@@ -189,16 +197,25 @@ impl ActiveTableState {
         self.selected_pot.map_or(-1, |idx| idx as i32)
     }
 
-    /// Returns `true` if a payout animation is currently running.
-    pub fn is_payout_animating(&self) -> bool {
-        self.payout_animator.is_running()
+    /// Returns `true` if a timed showdown/payout animation stage is currently playing.
+    pub fn is_resolution_animating(&self) -> bool {
+        self.resolution.is_animating()
     }
 
-    /// Advances the payout animation clock to `elapsed_secs`. Returns `true` while still playing.
-    pub fn sample_payout_animation(&mut self, elapsed_secs: f32, roster: &mut SeatRoster) -> bool {
-        let still_running = self.payout_animator.sample(elapsed_secs);
+    /// Advances the active timed resolution stage by `dt_secs`.
+    pub fn tick_resolution(&mut self, dt_secs: f32, roster: &mut SeatRoster) -> bool {
+        let still_running = self.resolution.tick(dt_secs);
         self.sync_roster(roster);
         still_running
+    }
+
+    /// Advances past a click prompt or skips the current timed resolution stage by one step.
+    pub fn advance_resolution_on_click(&mut self, roster: &mut SeatRoster) -> bool {
+        let advanced = self.resolution.advance_on_click();
+        if advanced {
+            self.sync_roster(roster);
+        }
+        advanced
     }
 
     /// Returns `true` if the currently acting seat is controlled by a bot.
@@ -363,14 +380,33 @@ impl ActiveTableState {
 
     pub fn pots_model(&self) -> ModelRc<PotData> {
         let descriptors = self.pot_descriptors();
-        let rows = to_slint_pots(&descriptors, &self.payout_animator, self.selected_pot);
+        let rows = self.resolution.to_slint_pots(&descriptors, self.selected_pot);
         ModelRc::new(VecModel::from(rows))
     }
 
     pub fn flying_chips_model(&self) -> ModelRc<FlyingChipData> {
         let seat_count = self.table.as_ref().map_or(0, |t| t.seats().len());
-        let chips = self.payout_animator.flying_chips(seat_count);
+        let chips = self.resolution.flying_chips(seat_count);
         ModelRc::new(VecModel::from(chips))
+    }
+
+    pub fn showdown_hands_model(&self) -> ModelRc<ShowdownHandData> {
+        let seat_count = self.table.as_ref().map_or(0, |t| t.seats().len());
+        let hands = self.resolution.showdown_hands(seat_count);
+        ModelRc::new(VecModel::from(hands))
+    }
+
+    pub fn stage_banner(&self) -> StageBannerState {
+        self.resolution.stage_banner()
+    }
+
+    pub fn winner_spotlight(&self) -> WinnerSpotlightState {
+        let names: Vec<String> = self
+            .table
+            .as_ref()
+            .map(|t| t.seats().iter().map(|s| s.name.clone()).collect())
+            .unwrap_or_default();
+        self.resolution.winner_spotlight(&names)
     }
 
     pub fn payout_banner(&self) -> (String, i32) {
@@ -379,7 +415,7 @@ impl ActiveTableState {
             .as_ref()
             .map(|t| t.seats().iter().map(|s| s.name.clone()).collect())
             .unwrap_or_default();
-        self.payout_animator.banner(&names)
+        self.resolution.payout_banner(&names)
     }
 
     #[cfg(test)]
@@ -393,11 +429,12 @@ impl ActiveTableState {
             .as_ref()
             .map(|t| t.player_view(self.viewer_seat.unwrap_or(0)).board)
             .unwrap_or_default();
+        let highlights = self.resolution.board_highlights();
 
         let mut cards = Vec::with_capacity(5);
-        for i in 0..5 {
+        for (i, &(hl, tier)) in highlights.iter().enumerate() {
             if let Some(&card) = board.get(i) {
-                cards.push(card_to_slint(card, true, true));
+                cards.push(card_to_slint_highlighted(card, true, true, hl, tier));
             } else {
                 cards.push(empty_card_slot());
             }
@@ -406,6 +443,10 @@ impl ActiveTableState {
     }
 
     pub fn hole_dock(&self) -> (bool, String, CardData, CardData) {
+        // Hide the bottom hole dock while enlarged showdown cards are presented on the felt.
+        if self.resolution.has_showdown_cards() {
+            return (false, String::new(), empty_card_slot(), empty_card_slot());
+        }
         let Some(table) = self.table.as_ref() else {
             return (false, String::new(), empty_card_slot(), empty_card_slot());
         };
@@ -431,14 +472,12 @@ impl ActiveTableState {
         let Some(table) = self.table.as_ref() else {
             return;
         };
-        // If it's a human's turn, focus the hole dock on that human (hot-seat support).
         if let TablePhase::AwaitingAction(seat) = table.phase()
             && self.bots.get(seat).is_some_and(Option::is_none)
         {
             self.viewer_seat = Some(seat);
             return;
         }
-        // Otherwise keep the current human viewer if they still have chips, or pick the first active human.
         let current_valid = self.viewer_seat.is_some_and(|s| {
             self.bots.get(s).is_some_and(Option::is_none) && table.seats()[s].stack > 0
         });
@@ -461,11 +500,12 @@ impl ActiveTableState {
         let acting = view.acting_seat;
         let descriptors = self.pot_descriptors();
         let eligible_highlight = self
-            .payout_animator
+            .resolution
             .highlighted_eligible_seats(self.selected_pot, &descriptors);
-        let revealed_winners = self.payout_animator.revealed_winner_seats();
+        let revealed_winners = self.resolution.revealed_winner_seats();
+        let showdown_seats = self.resolution.showdown_seat_ids();
         let show_all_outcomes =
-            !self.payout_animator.has_payouts() || self.payout_animator.is_finished();
+            !self.resolution.has_resolution() || self.resolution.is_finished();
 
         for (i, ui_seat) in roster.seats_mut().iter_mut().enumerate() {
             let Some(ps) = view.seats.get(i) else {
@@ -475,7 +515,8 @@ impl ActiveTableState {
             ui_seat.is_dealer = view.dealer == i;
             ui_seat.is_active = acting == Some(i);
             ui_seat.is_thinking = acting == Some(i) && ui_seat.role.is_bot();
-            ui_seat.has_cards = matches!(ps.status, SeatStatus::Active | SeatStatus::AllIn);
+            ui_seat.has_cards = matches!(ps.status, SeatStatus::Active | SeatStatus::AllIn)
+                && !showdown_seats.contains(&i);
             ui_seat.is_pot_eligible = eligible_highlight.contains(&i);
 
             let outcome = self.seat_net_outcomes.get(i).and_then(|o| o.as_ref());
@@ -588,7 +629,21 @@ impl ActiveTableState {
                     seat,
                     hole_cards,
                     hand_rank,
+                    best_five,
                 } => {
+                    let board = self
+                        .table
+                        .as_ref()
+                        .map(|t| t.player_view(self.viewer_seat.unwrap_or(0)).board)
+                        .unwrap_or_default();
+                    self.hand_showdowns.push(ShowdownEntry::new(
+                        *seat,
+                        hole_cards.clone(),
+                        *hand_rank,
+                        *best_five,
+                        &board,
+                    ));
+
                     let cards_str: Vec<String> =
                         hole_cards.iter().copied().map(format_card_pretty).collect();
                     let name = self.seat_name(*seat);
@@ -646,7 +701,6 @@ impl ActiveTableState {
             }
         }
 
-        // Log net profit summary per winning seat for clarity.
         let mut net_entries: Vec<String> = Vec::new();
         for (seat, outcome) in self.seat_net_outcomes.iter().enumerate() {
             if let Some(net) = outcome {
@@ -668,7 +722,9 @@ impl ActiveTableState {
             .into_iter()
             .filter(|d| !d.awards.is_empty())
             .collect();
-        self.payout_animator.start(steps);
+        let pacing = self.options.borrow().payout_pacing;
+        self.resolution
+            .start(self.hand_showdowns.clone(), steps, pacing);
     }
 }
 
@@ -679,10 +735,26 @@ fn sync_active_table_to_ui(ui: &AppWindow, roster: &SeatRoster, state: &ActiveTa
     ui.set_pot_amount(state.pot_amount());
     ui.set_pots(state.pots_model());
     ui.set_selected_pot_index(state.selected_pot_index());
+
     let (banner_text, banner_kind) = state.payout_banner();
     ui.set_payout_banner(SharedString::from(banner_text));
     ui.set_payout_banner_kind(banner_kind);
     ui.set_flying_chips(state.flying_chips_model());
+    ui.set_showdown_hands(state.showdown_hands_model());
+
+    let stage_banner = state.stage_banner();
+    ui.set_stage_title(SharedString::from(stage_banner.title));
+    ui.set_stage_prompt(SharedString::from(stage_banner.prompt));
+    ui.set_stage_clickable(stage_banner.clickable);
+    ui.set_stage_waiting_for_click(stage_banner.waiting_for_click);
+
+    let spotlight = state.winner_spotlight();
+    ui.set_spotlight_visible(spotlight.visible);
+    ui.set_spotlight_title(SharedString::from(spotlight.title));
+    ui.set_spotlight_hand_label(SharedString::from(spotlight.hand_label));
+    ui.set_spotlight_rarity_tier(spotlight.rarity_tier);
+    ui.set_spotlight_pulse(spotlight.pulse);
+
     ui.set_community_cards(state.community_cards());
     ui.set_hand_log(state.hand_log_model());
 
@@ -737,33 +809,39 @@ fn sync_active_table_to_ui(ui: &AppWindow, roster: &SeatRoster, state: &ActiveTa
     }
 }
 
-/// Starts the 60fps payout animation timer if a hand just resolved with pot awards.
-fn start_payout_animation_if_needed(
-    payout_timer: &Rc<Timer>,
+/// Starts (or stops) the 60fps resolution animation timer based on whether a timed stage is active.
+fn start_resolution_timer_if_needed(
+    resolution_timer: &Rc<Timer>,
     ui_weak: &slint::Weak<AppWindow>,
     roster: &Rc<RefCell<SeatRoster>>,
     state: &Rc<RefCell<ActiveTableState>>,
 ) {
-    if !state.borrow().is_payout_animating() {
-        payout_timer.stop();
+    if !state.borrow().is_resolution_animating() {
+        resolution_timer.stop();
         return;
     }
 
-    let started_at = Instant::now();
-    let timer_clone = payout_timer.clone();
+    let last_tick = Rc::new(RefCell::new(Instant::now()));
+    let timer_clone = resolution_timer.clone();
     let ui_weak = ui_weak.clone();
     let roster = roster.clone();
     let state = state.clone();
 
-    payout_timer.start(
+    resolution_timer.start(
         TimerMode::Repeated,
-        Duration::from_millis(PAYOUT_FRAME_INTERVAL_MS),
+        Duration::from_millis(RESOLUTION_FRAME_INTERVAL_MS),
         move || {
-            let elapsed = started_at.elapsed().as_secs_f32();
+            let dt = {
+                let mut prev = last_tick.borrow_mut();
+                let now = Instant::now();
+                let dt = now.duration_since(*prev).as_secs_f32().min(0.1);
+                *prev = now;
+                dt
+            };
             let still_running = {
                 let mut roster_mut = roster.borrow_mut();
                 let mut state_mut = state.borrow_mut();
-                state_mut.sample_payout_animation(elapsed, &mut roster_mut)
+                state_mut.tick_resolution(dt, &mut roster_mut)
             };
             if let Some(ui) = ui_weak.upgrade() {
                 sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
@@ -781,7 +859,7 @@ fn start_payout_animation_if_needed(
 /// Schedules (or stops) the single-shot bot turn timer based on whether a bot is up to act.
 fn schedule_bot_timer_if_needed(
     bot_timer: &Rc<Timer>,
-    payout_timer: &Rc<Timer>,
+    resolution_timer: &Rc<Timer>,
     ui_weak: &slint::Weak<AppWindow>,
     roster: &Rc<RefCell<SeatRoster>>,
     state: &Rc<RefCell<ActiveTableState>>,
@@ -792,7 +870,7 @@ fn schedule_bot_timer_if_needed(
     }
 
     let bot_timer_clone = bot_timer.clone();
-    let payout_timer_clone = payout_timer.clone();
+    let resolution_timer_clone = resolution_timer.clone();
     let ui_weak = ui_weak.clone();
     let roster = roster.clone();
     let state = state.clone();
@@ -809,10 +887,10 @@ fn schedule_bot_timer_if_needed(
             if stepped && let Some(ui) = ui_weak.upgrade() {
                 sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
             }
-            start_payout_animation_if_needed(&payout_timer_clone, &ui_weak, &roster, &state);
+            start_resolution_timer_if_needed(&resolution_timer_clone, &ui_weak, &roster, &state);
             schedule_bot_timer_if_needed(
                 &bot_timer_clone,
-                &payout_timer_clone,
+                &resolution_timer_clone,
                 &ui_weak,
                 &roster,
                 &state,
@@ -824,23 +902,39 @@ fn schedule_bot_timer_if_needed(
 /// Coordinates interactions on the Active Table screen (`ui/active_table.slint`).
 pub struct ActiveTableController {
     roster: Rc<RefCell<SeatRoster>>,
+    options: Rc<RefCell<GameOptions>>,
     state: Rc<RefCell<ActiveTableState>>,
     bot_timer: Rc<Timer>,
-    payout_timer: Rc<Timer>,
+    resolution_timer: Rc<Timer>,
 }
 
 impl ActiveTableController {
-    pub fn new(roster: Rc<RefCell<SeatRoster>>) -> Self {
+    pub fn new(roster: Rc<RefCell<SeatRoster>>, options: Rc<RefCell<GameOptions>>) -> Self {
         Self {
             roster,
-            state: Rc::new(RefCell::new(ActiveTableState::new())),
+            state: Rc::new(RefCell::new(ActiveTableState::new(options.clone()))),
+            options,
             bot_timer: Rc::new(Timer::default()),
-            payout_timer: Rc::new(Timer::default()),
+            resolution_timer: Rc::new(Timer::default()),
         }
     }
 
     pub fn bind(self, ui: &AppWindow) {
+        ui.set_payout_pacing(self.options.borrow().payout_pacing.as_i32());
         sync_active_table_to_ui(ui, &self.roster.borrow(), &self.state.borrow());
+
+        // Options: Payout Pacing
+        {
+            let ui_weak = ui.as_weak();
+            let options = self.options.clone();
+            ui.on_set_payout_pacing(move |mode| {
+                let pacing = PayoutPacing::from_i32(mode);
+                options.borrow_mut().payout_pacing = pacing;
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_payout_pacing(pacing.as_i32());
+                }
+            });
+        }
 
         // Start Table: initializes a live poker-engine Table from the configured SeatRoster
         {
@@ -848,10 +942,10 @@ impl ActiveTableController {
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
-            let payout_timer = self.payout_timer.clone();
+            let resolution_timer = self.resolution_timer.clone();
             ui.on_start_table(move || {
                 bot_timer.stop();
-                payout_timer.stop();
+                resolution_timer.stop();
                 {
                     let mut roster_mut = roster.borrow_mut();
                     let mut state_mut = state.borrow_mut();
@@ -861,8 +955,14 @@ impl ActiveTableController {
                     ui.set_hole_revealed(false);
                     sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
                 }
-                start_payout_animation_if_needed(&payout_timer, &ui_weak, &roster, &state);
-                schedule_bot_timer_if_needed(&bot_timer, &payout_timer, &ui_weak, &roster, &state);
+                start_resolution_timer_if_needed(&resolution_timer, &ui_weak, &roster, &state);
+                schedule_bot_timer_if_needed(
+                    &bot_timer,
+                    &resolution_timer,
+                    &ui_weak,
+                    &roster,
+                    &state,
+                );
             });
         }
 
@@ -872,10 +972,10 @@ impl ActiveTableController {
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
-            let payout_timer = self.payout_timer.clone();
+            let resolution_timer = self.resolution_timer.clone();
             ui.on_next_hand(move || {
                 bot_timer.stop();
-                payout_timer.stop();
+                resolution_timer.stop();
                 {
                     let mut roster_mut = roster.borrow_mut();
                     let mut state_mut = state.borrow_mut();
@@ -885,8 +985,33 @@ impl ActiveTableController {
                     ui.set_hole_revealed(false);
                     sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
                 }
-                start_payout_animation_if_needed(&payout_timer, &ui_weak, &roster, &state);
-                schedule_bot_timer_if_needed(&bot_timer, &payout_timer, &ui_weak, &roster, &state);
+                start_resolution_timer_if_needed(&resolution_timer, &ui_weak, &roster, &state);
+                schedule_bot_timer_if_needed(
+                    &bot_timer,
+                    &resolution_timer,
+                    &ui_weak,
+                    &roster,
+                    &state,
+                );
+            });
+        }
+
+        // Click anywhere on table to advance or skip one showdown/payout stage
+        {
+            let ui_weak = ui.as_weak();
+            let roster = self.roster.clone();
+            let state = self.state.clone();
+            let resolution_timer = self.resolution_timer.clone();
+            ui.on_advance_stage(move || {
+                let advanced = {
+                    let mut roster_mut = roster.borrow_mut();
+                    let mut state_mut = state.borrow_mut();
+                    state_mut.advance_resolution_on_click(&mut roster_mut)
+                };
+                if advanced && let Some(ui) = ui_weak.upgrade() {
+                    sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                }
+                start_resolution_timer_if_needed(&resolution_timer, &ui_weak, &roster, &state);
             });
         }
 
@@ -916,7 +1041,7 @@ impl ActiveTableController {
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
-            let payout_timer = self.payout_timer.clone();
+            let resolution_timer = self.resolution_timer.clone();
             ui.on_action_fold(move || {
                 let viewer_changed = {
                     let mut roster_mut = roster.borrow_mut();
@@ -929,8 +1054,14 @@ impl ActiveTableController {
                     }
                     sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
                 }
-                start_payout_animation_if_needed(&payout_timer, &ui_weak, &roster, &state);
-                schedule_bot_timer_if_needed(&bot_timer, &payout_timer, &ui_weak, &roster, &state);
+                start_resolution_timer_if_needed(&resolution_timer, &ui_weak, &roster, &state);
+                schedule_bot_timer_if_needed(
+                    &bot_timer,
+                    &resolution_timer,
+                    &ui_weak,
+                    &roster,
+                    &state,
+                );
             });
         }
 
@@ -940,7 +1071,7 @@ impl ActiveTableController {
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
-            let payout_timer = self.payout_timer.clone();
+            let resolution_timer = self.resolution_timer.clone();
             ui.on_action_check_or_call(move || {
                 let viewer_changed = {
                     let mut roster_mut = roster.borrow_mut();
@@ -953,8 +1084,14 @@ impl ActiveTableController {
                     }
                     sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
                 }
-                start_payout_animation_if_needed(&payout_timer, &ui_weak, &roster, &state);
-                schedule_bot_timer_if_needed(&bot_timer, &payout_timer, &ui_weak, &roster, &state);
+                start_resolution_timer_if_needed(&resolution_timer, &ui_weak, &roster, &state);
+                schedule_bot_timer_if_needed(
+                    &bot_timer,
+                    &resolution_timer,
+                    &ui_weak,
+                    &roster,
+                    &state,
+                );
             });
         }
 
@@ -964,7 +1101,7 @@ impl ActiveTableController {
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
-            let payout_timer = self.payout_timer.clone();
+            let resolution_timer = self.resolution_timer.clone();
             ui.on_action_bet_or_raise(move |amount| {
                 let viewer_changed = {
                     let mut roster_mut = roster.borrow_mut();
@@ -977,8 +1114,14 @@ impl ActiveTableController {
                     }
                     sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
                 }
-                start_payout_animation_if_needed(&payout_timer, &ui_weak, &roster, &state);
-                schedule_bot_timer_if_needed(&bot_timer, &payout_timer, &ui_weak, &roster, &state);
+                start_resolution_timer_if_needed(&resolution_timer, &ui_weak, &roster, &state);
+                schedule_bot_timer_if_needed(
+                    &bot_timer,
+                    &resolution_timer,
+                    &ui_weak,
+                    &roster,
+                    &state,
+                );
             });
         }
     }
@@ -988,14 +1131,17 @@ impl ActiveTableController {
 mod tests {
     use super::*;
 
+    fn default_opts() -> Rc<RefCell<GameOptions>> {
+        Rc::new(RefCell::new(GameOptions::default()))
+    }
+
     #[test]
     fn start_new_session_deals_hand_and_updates_roster_from_engine() {
         let mut roster = SeatRoster::default_two_player();
-        let mut state = ActiveTableState::with_seed(42);
+        let mut state = ActiveTableState::with_seed(42, default_opts());
 
         state.start_new_session(&mut roster);
 
-        // Hand #1 heads-up: seat 0 (Human) is dealer/SB ($10), seat 1 (Bot) is BB ($20).
         assert_eq!(state.phase(), Some(TablePhase::AwaitingAction(0)));
         assert_eq!(state.pot_amount(), 30);
         assert_eq!(state.pot_descriptors().len(), 1);
@@ -1016,10 +1162,9 @@ mod tests {
     #[test]
     fn fold_win_reports_net_profit_instead_of_gross_pot() {
         let mut roster = SeatRoster::default_two_player();
-        let mut state = ActiveTableState::with_seed(42);
+        let mut state = ActiveTableState::with_seed(42, default_opts());
 
         state.start_new_session(&mut roster);
-        // Seat 0 (SB $10) folds -> Seat 1 (BB $20) wins pot of $30, net profit is +$10!
         state.submit_human_action(PlayerAction::Fold, &mut roster);
 
         assert_eq!(state.phase(), Some(TablePhase::BetweenHands));
@@ -1032,8 +1177,8 @@ mod tests {
         assert_eq!(winner_outcome.status_label, "Won +$10");
         assert_eq!(winner_outcome.delta_pill, "+$10");
 
-        // After payout animation finishes, roster reflects net profit badge and winner highlight.
-        state.sample_payout_animation(5.0, &mut roster);
+        // Advance past the pot award animation.
+        state.tick_resolution(5.0, &mut roster);
         assert!(roster.seats()[1].is_winner);
         assert_eq!(roster.seats()[1].status, "Won +$10");
         assert_eq!(roster.seats()[1].net_delta_label, "+$10");
@@ -1042,11 +1187,10 @@ mod tests {
     #[test]
     fn human_and_bot_can_play_a_complete_hand_to_resolution() {
         let mut roster = SeatRoster::default_two_player();
-        let mut state = ActiveTableState::with_seed(7);
+        let mut state = ActiveTableState::with_seed(7, default_opts());
 
         state.start_new_session(&mut roster);
 
-        // Human calls/checks whenever it's their turn, bots step via step_one_bot.
         for _ in 0..50 {
             match state.phase() {
                 Some(TablePhase::BetweenHands) | Some(TablePhase::Finished { .. }) => break,

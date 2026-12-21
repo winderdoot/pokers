@@ -142,6 +142,7 @@ export component LauncherView inherits Rectangle {
     callback play-table();
     callback open-deck-viewer();
     callback open-animation-viewer();
+    callback open-options();
 
     background: @linear-gradient(115deg, Theme.bg-room 0%, #0e141b 52%, #0a1410 100%);
 
@@ -329,6 +330,53 @@ export component LauncherView inherits Rectangle {
                     anim-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.open-animation-viewer(); }
+                    }
+                }
+
+                Rectangle {
+                    height: 54px;
+                    border-radius: 9px;
+                    background: opt-touch.has-hover ? Theme.surface-elevated : #12171e;
+                    border-width: 1px;
+                    border-color: opt-touch.has-hover ? Theme.brass-muted : Theme.border-subtle;
+                    animate background { duration: 120ms; }
+                    animate border-color { duration: 120ms; }
+
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        alignment: space-between;
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: "Options";
+                                color: Theme.text-primary;
+                                font-size: 14px;
+                                font-weight: 600;
+                            }
+
+                            Text {
+                                text: "Configure payout pacing and table preferences.";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                            }
+                        }
+
+                        Text {
+                            text: "Configure";
+                            color: opt-touch.has-hover ? Theme.brass : Theme.text-secondary;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    opt-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-options(); }
                     }
                 }
             }

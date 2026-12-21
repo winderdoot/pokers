@@ -1,0 +1,147 @@
+import { Theme } from "theme.slint";
+
+component OptionChoiceCard inherits Rectangle {
+    in property <string> title;
+    in property <string> description;
+    in property <bool> selected: false;
+    callback clicked();
+
+    border-radius: 10px;
+    background: root.selected ? #16261d : (touch.has-hover ? Theme.surface-hover : Theme.bg-dark);
+    border-width: root.selected ? 1.5px : 1px;
+    border-color: root.selected ? Theme.accent : Theme.border;
+
+    animate border-color { duration: 140ms; }
+    animate background { duration: 140ms; }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-size: 13px;
+                font-weight: 700;
+            }
+            Text {
+                text: root.selected ? "Selected" : "";
+                color: Theme.accent;
+                font-size: 11px;
+                font-weight: 700;
+            }
+        }
+
+        Text {
+            text: root.description;
+            color: Theme.text-secondary;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Shared options modal accessible from both the Launcher and Active Table.
+export component OptionsModal inherits Rectangle {
+    in property <int> payout-pacing: 0; // 0 = AutoSlow, 1 = StepByStep
+    callback select-payout-pacing(int);
+    callback close();
+
+    background: #00000088;
+
+    TouchArea {
+        clicked => { root.close(); }
+    }
+
+    Rectangle {
+        width: 460px;
+        height: 320px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 14px;
+        background: Theme.surface;
+        border-width: 1.5px;
+        border-color: Theme.border;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #000000cc;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Table Options";
+                    color: Theme.text-primary;
+                    font-size: 18px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    height: 30px;
+                    border-radius: 7px;
+                    background: close-touch.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Text {
+                            text: "Done";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    close-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.close(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            VerticalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: "Pot Distribution Pacing";
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                    font-weight: 700;
+                }
+
+                OptionChoiceCard {
+                    title: "Auto (Slow)";
+                    description: "Prompts once after showdown, then awards each pot slowly (~1.8s each). Click anywhere to skip one pot.";
+                    selected: root.payout-pacing == 0;
+                    clicked => { root.select-payout-pacing(0); }
+                }
+
+                OptionChoiceCard {
+                    title: "Step-by-Step";
+                    description: "Pauses and prompts for a click before every individual pot (Main Pot, Side Pot 1, etc.).";
+                    selected: root.payout-pacing == 1;
+                    clicked => { root.select-payout-pacing(1); }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,273 @@
+import { Theme, ShowdownHandData, FlyingChipData } from "theme.slint";
+import { PlayingCard } from "playing_card.slint";
+
+/// Top-of-table stage header + click-to-advance visual prompt.
+export component StagePromptBanner inherits Rectangle {
+    in property <string> title;
+    in property <string> prompt;
+    in property <bool> waiting-for-click: false;
+
+    border-radius: 12px;
+    background: root.waiting-for-click ? #1a2433ee : #111822dd;
+    border-width: root.waiting-for-click ? 1.5px : 1px;
+    border-color: root.waiting-for-click ? Theme.brass : Theme.border;
+    drop-shadow-blur: root.waiting-for-click ? 20px : 10px;
+    drop-shadow-color: root.waiting-for-click ? #c9a45c55 : #00000088;
+
+    animate border-color { duration: 200ms; easing: ease-out; }
+    animate background { duration: 200ms; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 12px;
+        alignment: center;
+
+        Text {
+            text: root.title;
+            color: Theme.text-primary;
+            font-size: 14px;
+            font-weight: 800;
+            vertical-alignment: center;
+        }
+
+        if root.prompt != "" : Rectangle {
+            height: 22px;
+            border-radius: 11px;
+            background: root.waiting-for-click ? Theme.brass : #ffffff18;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                Text {
+                    text: root.prompt;
+                    color: root.waiting-for-click ? #141008 : Theme.text-secondary;
+                    font-size: 11px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+/// Enlarged table-side hole cards + persistent RPG-rarity badge for each showdown seat.
+export component ShowdownHandCluster inherits Rectangle {
+    in property <ShowdownHandData> hand;
+    in property <length> table-cx;
+    in property <length> table-cy;
+    in property <length> seat-rx;
+    in property <length> seat-ry;
+    in property <length> felt-rx;
+    in property <length> felt-ry;
+
+    property <color> rarity-color: Theme.rarity-color(hand.rarity-tier);
+    property <length> start-x: root.table-cx + hand.orbit-x * root.seat-rx;
+    property <length> start-y: root.table-cy + hand.orbit-y * root.seat-ry;
+    property <length> target-x: root.table-cx + hand.orbit-x * root.felt-rx;
+    property <length> target-y: root.table-cy + hand.orbit-y * root.felt-ry;
+    property <float> card-scale: 0.45 + 0.55 * min(1.0, max(0.0, hand.move-progress));
+
+    width: 118px;
+    height: 102px;
+    x: root.start-x + (root.target-x - root.start-x) * hand.move-progress - self.width / 2;
+    y: root.start-y + (root.target-y - root.start-y) * hand.move-progress - self.height / 2;
+    background: transparent;
+
+    // Subtle halo behind cards during active reveal or winner spotlight
+    if hand.is-active-reveal || hand.is-spotlight-winner : Rectangle {
+        x: 6px;
+        y: 0px;
+        width: 106px;
+        height: 78px;
+        border-radius: 14px;
+        background: hand.is-spotlight-winner ? #facc1528 : #ffffff14;
+        border-width: hand.is-spotlight-winner ? 2px : 1.5px;
+        border-color: hand.is-spotlight-winner ? Theme.rarity-mythic : root.rarity-color;
+        drop-shadow-blur: hand.is-spotlight-winner ? 24px : 14px;
+        drop-shadow-color: hand.is-spotlight-winner ? #facc1588 : root.rarity-color;
+    }
+
+    // Two enlarged fanned cards
+    PlayingCard {
+        width: 50px;
+        height: 70px;
+        x: 14px;
+        y: hand.left-card.highlighted ? 0px : 5px;
+        rank: hand.left-card.rank;
+        suit: hand.left-card.suit;
+        suit-index: hand.left-card.suit-index;
+        face-up: hand.left-card.face-up;
+        highlighted: hand.left-card.highlighted;
+        highlight-color: Theme.rarity-color(hand.left-card.highlight-tier);
+        card-rotation: -6deg;
+        card-scale: root.card-scale;
+
+        animate y { duration: 180ms; easing: ease-out; }
+    }
+
+    PlayingCard {
+        width: 50px;
+        height: 70px;
+        x: 54px;
+        y: hand.right-card.highlighted ? 0px : 5px;
+        rank: hand.right-card.rank;
+        suit: hand.right-card.suit;
+        suit-index: hand.right-card.suit-index;
+        face-up: hand.right-card.face-up;
+        highlighted: hand.right-card.highlighted;
+        highlight-color: Theme.rarity-color(hand.right-card.highlight-tier);
+        card-rotation: 6deg;
+        card-scale: root.card-scale;
+
+        animate y { duration: 180ms; easing: ease-out; }
+    }
+
+    // Persistent RPG-rarity hand rank badge underneath the cards
+    if hand.show-badge : Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 76px;
+        height: 22px;
+        min-width: 82px;
+        border-radius: 11px;
+        background: #0b111ae6;
+        border-width: hand.is-spotlight-winner ? 2px : 1.5px;
+        border-color: hand.is-spotlight-winner ? Theme.rarity-mythic : root.rarity-color;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: #00000099;
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            alignment: center;
+            Text {
+                text: hand.hand-label;
+                color: hand.is-spotlight-winner ? Theme.rarity-mythic : root.rarity-color;
+                font-size: 11px;
+                font-weight: 800;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+/// Flashy celebration overlay announcing the strongest showdown hand winner(s).
+export component WinnerSpotlightBanner inherits Rectangle {
+    in property <string> title;
+    in property <string> hand-label;
+    in property <int> rarity-tier: 0;
+    in property <float> pulse: 0.0;
+
+    property <color> rarity-color: Theme.rarity-color(root.rarity-tier);
+
+    min-width: 280px;
+    max-width: 440px;
+    border-radius: 16px;
+    background: @linear-gradient(135deg, #1b1708f2 0%, #0f1724f2 100%);
+    border-width: 2px;
+    border-color: Theme.rarity-mythic;
+    drop-shadow-blur: 24px + root.pulse * 18px;
+    drop-shadow-color: #facc15aa;
+
+    VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 4px;
+        alignment: center;
+
+        Text {
+            text: "★  " + root.title + "  ★";
+            font-family: "Georgia";
+            color: Theme.rarity-mythic;
+            font-size: 20px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                height: 24px;
+                border-radius: 12px;
+                background: #00000066;
+                border-width: 1.5px;
+                border-color: root.rarity-color;
+
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text {
+                        text: root.hand-label;
+                        color: root.rarity-color;
+                        font-size: 12px;
+                        font-weight: 800;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Animated flying chip packet traveling from center pot to a winning seat.
+export component FlyingChipPacket inherits Rectangle {
+    in property <FlyingChipData> chip;
+    in property <length> table-cx;
+    in property <length> table-cy;
+    in property <length> orbit-rx;
+    in property <length> orbit-ry;
+
+    property <length> start-x: root.table-cx;
+    property <length> start-y: root.table-cy - 68px;
+    property <length> end-x: root.table-cx + chip.target-orbit-x * root.orbit-rx;
+    property <length> end-y: root.table-cy + chip.target-orbit-y * root.orbit-ry;
+
+    width: 82px;
+    height: 28px;
+    x: self.start-x + (self.end-x - self.start-x) * chip.progress - self.width / 2;
+    y: self.start-y + (self.end-y - self.start-y) * chip.progress - chip.arc-lift * 34px - self.height / 2;
+    border-radius: 14px;
+    background: chip.kind == 1 ? #2e2108f2
+              : chip.kind == 2 ? #1e293bf2
+              : #0c2c1af2;
+    border-width: 1.5px;
+    border-color: chip.kind == 1 ? Theme.accent-amber
+                : chip.kind == 2 ? Theme.text-muted
+                : Theme.accent;
+    opacity: chip.opacity;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #000000aa;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 5px;
+        alignment: center;
+
+        Rectangle {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 7px;
+            background: chip.kind == 1 ? Theme.accent-amber
+                      : chip.kind == 2 ? Theme.text-muted
+                      : Theme.brass;
+            border-width: 2px;
+            border-color: #ffffffaa;
+        }
+
+        Text {
+            text: chip.label;
+            color: Theme.text-primary;
+            font-size: 11px;
+            font-weight: 800;
+            vertical-alignment: center;
+        }
+    }
+}

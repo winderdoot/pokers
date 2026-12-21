@@ -1,0 +1,210 @@
+import { Theme, PotData } from "theme.slint";
+
+export component PotPill inherits Rectangle {
+    in property <PotData> pot;
+    callback clicked();
+
+    property <color> kind-accent: pot.kind == 1 ? Theme.accent-amber
+                                : pot.kind == 2 ? Theme.text-muted
+                                : Theme.brass;
+
+    height: 30px;
+    border-radius: 15px;
+    background: pot.is-animating ? #2a2110ee
+              : pot.is-selected ? #1b2838ee
+              : touch.has-hover ? #00000088
+              : #00000066;
+    border-width: (pot.is-animating || pot.is-selected) ? 2px : 1px;
+    border-color: pot.is-animating ? Theme.accent-amber
+                : pot.is-selected ? Theme.brass
+                : pot.kind == 1 ? #f59e0b88
+                : #ffffff28;
+    drop-shadow-blur: pot.is-animating ? 16px : 0px;
+    drop-shadow-color: pot.is-animating ? #f59e0b88 : transparent;
+
+    animate border-color { duration: 180ms; easing: ease-out; }
+    animate background { duration: 180ms; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 12px;
+        spacing: 6px;
+        alignment: center;
+
+        Rectangle {
+            width: 9px;
+            height: 9px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4.5px;
+            background: root.kind-accent;
+            border-width: 1.5px;
+            border-color: #ffffff88;
+        }
+
+        Text {
+            text: (pot.is-resolved ? "✓ " : "") + pot.label;
+            color: pot.kind == 1 ? #fde68a
+                 : pot.kind == 2 ? Theme.text-muted
+                 : Theme.text-secondary;
+            font-size: 11px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: "$" + pot.amount;
+            color: Theme.text-primary;
+            font-size: 12px;
+            font-weight: 800;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PotStrip inherits HorizontalLayout {
+    in property <[PotData]> pots;
+    in property <int> pot-amount: 0;
+    callback select-pot(int);
+
+    alignment: center;
+    spacing: 8px;
+
+    if root.pots.length == 0 : Rectangle {
+        height: 28px;
+        border-radius: 14px;
+        background: #00000055;
+        border-width: 1px;
+        border-color: #ffffff22;
+
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            Text {
+                text: "Pot  $" + root.pot-amount;
+                color: Theme.text-primary;
+                font-size: 13px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    for pot in root.pots : PotPill {
+        pot: pot;
+        clicked => { root.select-pot(pot.index); }
+    }
+
+    if root.pots.length > 1 : Rectangle {
+        height: 30px;
+        border-radius: 15px;
+        background: #00000038;
+        border-width: 1px;
+        border-color: #ffffff18;
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            Text {
+                text: "Total $" + root.pot-amount;
+                color: Theme.text-muted;
+                font-size: 11px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component PotInspectorCard inherits Rectangle {
+    in property <PotData> pot;
+    callback close();
+
+    max-width: 520px;
+    border-radius: 10px;
+    background: #0d1520ee;
+    border-width: 1.5px;
+    border-color: Theme.brass;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000088;
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 3px;
+
+        HorizontalLayout {
+            alignment: space-between;
+            spacing: 12px;
+            Text {
+                text: root.pot.label + "  •  $" + root.pot.amount;
+                color: Theme.brass;
+                font-size: 12px;
+                font-weight: 800;
+            }
+            Text {
+                text: "Eligible: " + root.pot.eligible-names;
+                color: Theme.text-primary;
+                font-size: 11px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+        }
+
+        Text {
+            text: root.pot.explanation;
+            color: Theme.text-secondary;
+            font-size: 11px;
+            wrap: word-wrap;
+        }
+
+        if root.pot.winner-summary != "" : Text {
+            text: "Result: " + root.pot.winner-summary;
+            color: Theme.accent;
+            font-size: 11px;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.close(); }
+    }
+}
+
+/// Multi-line, word-wrapping payout callout/summary that never truncates long text.
+export component PayoutSummaryBanner inherits Rectangle {
+    in property <string> text;
+    in property <int> kind: 0;
+
+    max-width: 560px;
+    border-radius: 12px;
+    background: root.kind == 1 ? #2b210ee8 : #0b2416e8;
+    border-width: 1px;
+    border-color: root.kind == 1 ? Theme.accent-amber : Theme.accent;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: #00000066;
+
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 7px;
+        padding-bottom: 7px;
+
+        Text {
+            text: root.text;
+            color: root.kind == 1 ? #fde68a : #bbf7d0;
+            font-size: 12px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

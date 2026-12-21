@@ -10,6 +10,8 @@ export component PlayingCard inherits Rectangle {
     in property <float> card-scale: 1.0;
     in property <color> shadow-color: #00000055;
     in property <length> shadow-blur: 12px;
+    in property <bool> highlighted: false;
+    in property <color> highlight-color: transparent;
 
     out property <bool> hovered: touch.has-hover;
     callback clicked();
@@ -42,9 +44,10 @@ export component PlayingCard inherits Rectangle {
         height: parent.height;
         border-radius: 8px;
         background: show-face ? #ffffff : #1e293b;
-        border-width: 0px;
-        drop-shadow-blur: root.shadow-blur;
-        drop-shadow-color: root.shadow-color;
+        border-width: root.highlighted ? 2.5px : 0px;
+        border-color: root.highlighted ? root.highlight-color : transparent;
+        drop-shadow-blur: root.highlighted ? 18px : root.shadow-blur;
+        drop-shadow-color: root.highlighted ? root.highlight-color : root.shadow-color;
         drop-shadow-offset-y: 4px;
         clip: true;
 

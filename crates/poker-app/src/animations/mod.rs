@@ -1,5 +1,6 @@
 pub mod grand_shuffle;
 pub mod riffle_shuffle;
+pub mod timeline;
 
 use crate::AnimatedCardData;
 use crate::models::card::{RANKS, suit_symbol};
@@ -110,5 +111,18 @@ pub mod easing {
     pub fn arch(t: f32) -> f32 {
         let t = clamp01(t);
         (t * std::f32::consts::PI).sin()
+    }
+
+    /// Ease-out with a subtle overshoot pop (great for card reveals and winner badges).
+    pub fn ease_out_back(t: f32) -> f32 {
+        let t = clamp01(t);
+        let c1 = 1.70158;
+        let c3 = c1 + 1.0;
+        1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
+    }
+
+    /// Smooth `0.0..=1.0` sine pulse for glowing highlights and prompts.
+    pub fn pulse(t: f32, cycles: f32) -> f32 {
+        0.5 - 0.5 * (clamp01(t) * cycles * 2.0 * std::f32::consts::PI).cos()
     }
 }

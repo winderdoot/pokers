@@ -1,0 +1,773 @@
+use poker_engine::{Card, HandCategory, HandRank};
+use slint::SharedString;
+
+use crate::animations::easing;
+use crate::animations::timeline::{Stage, StageTimeline};
+use crate::models::card::{card_to_slint_highlighted, empty_card_slot};
+use crate::models::options::PayoutPacing;
+use crate::models::seat::seat_orbit;
+use crate::screens::active_table::payouts::{PotDescriptor, PotKind};
+use crate::{FlyingChipData, PotData, ShowdownHandData};
+
+const PRESENT_CARDS_SECS: f32 = 0.65;
+const REVEAL_SEAT_SECS: f32 = 2.40;
+const WINNER_SPOTLIGHT_SECS: f32 = 2.50;
+const AWARD_POT_SECS: f32 = 1.80;
+
+/// RPG-style rarity tier communicating poker hand strength.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RarityTier {
+    Common = 0,    // High Card (Silver/White)
+    Uncommon = 1,  // One Pair (Green)
+    Rare = 2,      // Two Pair, Three of a Kind (Blue)
+    Epic = 3,      // Straight, Flush (Purple)
+    Legendary = 4, // Full House, Four of a Kind (Orange)
+    Mythic = 5,    // Straight Flush, Royal Flush (Radiant Gold)
+}
+
+impl RarityTier {
+    pub fn from_hand_rank(rank: HandRank) -> Self {
+        match rank.category() {
+            HandCategory::HighCard => Self::Common,
+            HandCategory::OnePair => Self::Uncommon,
+            HandCategory::TwoPair | HandCategory::ThreeOfAKind => Self::Rare,
+            HandCategory::Straight | HandCategory::Flush => Self::Epic,
+            HandCategory::FullHouse | HandCategory::FourOfAKind => Self::Legendary,
+            HandCategory::StraightFlush => Self::Mythic,
+        }
+    }
+
+    pub fn as_i32(self) -> i32 {
+        self as i32
+    }
+}
+
+/// One participant's showdown hand, evaluated rank, and exact cards used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShowdownEntry {
+    pub seat: usize,
+    pub hole_cards: Vec<Card>,
+    pub hand_rank: HandRank,
+    pub hand_label: String,
+    pub rarity: RarityTier,
+    pub used_board_indices: Vec<usize>,
+    pub used_hole_indices: [bool; 2],
+    pub is_best_hand_winner: bool,
+}
+
+impl ShowdownEntry {
+    pub fn new(
+        seat: usize,
+        hole_cards: Vec<Card>,
+        hand_rank: HandRank,
+        best_five: [Card; 5],
+        board: &[Card],
+    ) -> Self {
+        let used_board_indices: Vec<usize> = board
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| best_five.contains(c))
+            .map(|(i, _)| i)
+            .collect();
+
+        let used_hole_indices = [
+            hole_cards.first().is_some_and(|c| best_five.contains(c)),
+            hole_cards.get(1).is_some_and(|c| best_five.contains(c)),
+        ];
+
+        Self {
+            seat,
+            hole_cards,
+            hand_rank,
+            hand_label: hand_rank.to_string(),
+            rarity: RarityTier::from_hand_rank(hand_rank),
+            used_board_indices,
+            used_hole_indices,
+            is_best_hand_winner: false,
+        }
+    }
+}
+
+/// Discrete stage in the end-of-hand showdown + payout timeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolutionStage {
+    /// Grow participating hole cards and slide them onto the table felt.
+    PresentCards,
+    /// Prompt the user to click anywhere to begin flipping showdown hands.
+    WaitRevealPrompt,
+    /// Flip `entry_index`'s cards, show RPG rarity badge, and highlight used board cards.
+    RevealSeat { entry_index: usize },
+    /// Flashy celebration announcing the strongest hand winner(s).
+    WinnerSpotlight,
+    /// Prompt the user to click to distribute pots (or the next pot in StepByStep mode).
+    WaitPayoutPrompt { pot_step_index: usize },
+    /// Fly chip packets from `pot_step_index` to its winner(s).
+    AwardPot { pot_step_index: usize },
+}
+
+/// Top-of-table stage title and click-to-advance prompt state.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StageBannerState {
+    pub title: String,
+    pub prompt: String,
+    pub clickable: bool,
+    pub waiting_for_click: bool,
+}
+
+/// Flashy winner spotlight state rendered during `ResolutionStage::WinnerSpotlight`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WinnerSpotlightState {
+    pub visible: bool,
+    pub title: String,
+    pub hand_label: String,
+    pub rarity_tier: i32,
+    pub pulse: f32,
+}
+
+/// Orchestrates the entire end-of-hand showdown reveal, winner spotlight, and pot distribution.
+#[derive(Debug, Default, Clone)]
+pub struct HandResolutionSequencer {
+    timeline: StageTimeline<ResolutionStage>,
+    showdown_entries: Vec<ShowdownEntry>,
+    pot_steps: Vec<PotDescriptor>,
+}
+
+impl HandResolutionSequencer {
+    pub fn clear(&mut self) {
+        self.timeline.clear();
+        self.showdown_entries.clear();
+        self.pot_steps.clear();
+    }
+
+    pub fn start(
+        &mut self,
+        mut showdown_entries: Vec<ShowdownEntry>,
+        pot_steps: Vec<PotDescriptor>,
+        pacing: PayoutPacing,
+    ) {
+        // Mark the overall strongest hand winner(s) for the flashy spotlight.
+        if let Some(best_rank) = showdown_entries.iter().map(|e| e.hand_rank).max() {
+            for entry in &mut showdown_entries {
+                entry.is_best_hand_winner = entry.hand_rank == best_rank;
+            }
+        }
+
+        let mut stages: Vec<Stage<ResolutionStage>> = Vec::new();
+
+        if !showdown_entries.is_empty() {
+            stages.push(Stage::timed(
+                ResolutionStage::PresentCards,
+                PRESENT_CARDS_SECS,
+            ));
+            stages.push(Stage::wait_for_click(ResolutionStage::WaitRevealPrompt));
+            for i in 0..showdown_entries.len() {
+                stages.push(Stage::timed(
+                    ResolutionStage::RevealSeat { entry_index: i },
+                    REVEAL_SEAT_SECS,
+                ));
+            }
+            stages.push(Stage::timed(
+                ResolutionStage::WinnerSpotlight,
+                WINNER_SPOTLIGHT_SECS,
+            ));
+        }
+
+        if !pot_steps.is_empty() {
+            match pacing {
+                PayoutPacing::AutoSlow => {
+                    if !showdown_entries.is_empty() {
+                        stages.push(Stage::wait_for_click(ResolutionStage::WaitPayoutPrompt {
+                            pot_step_index: 0,
+                        }));
+                    }
+                    for k in 0..pot_steps.len() {
+                        stages.push(Stage::timed(
+                            ResolutionStage::AwardPot { pot_step_index: k },
+                            AWARD_POT_SECS,
+                        ));
+                    }
+                }
+                PayoutPacing::StepByStep => {
+                    for k in 0..pot_steps.len() {
+                        stages.push(Stage::wait_for_click(ResolutionStage::WaitPayoutPrompt {
+                            pot_step_index: k,
+                        }));
+                        stages.push(Stage::timed(
+                            ResolutionStage::AwardPot { pot_step_index: k },
+                            AWARD_POT_SECS,
+                        ));
+                    }
+                }
+            }
+        }
+
+        self.showdown_entries = showdown_entries;
+        self.pot_steps = pot_steps;
+        self.timeline = StageTimeline::from_stages(stages);
+    }
+
+    pub fn has_resolution(&self) -> bool {
+        !self.timeline.is_empty()
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.timeline.is_animating()
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.timeline.is_finished()
+    }
+
+    pub fn has_showdown_cards(&self) -> bool {
+        !self.showdown_entries.is_empty()
+    }
+
+    /// Advances the active timed stage by `dt_secs`. Returns `true` if still animating.
+    pub fn tick(&mut self, dt_secs: f32) -> bool {
+        self.timeline.tick(dt_secs)
+    }
+
+    /// Advances past a click prompt or skips the current timed stage by one step.
+    pub fn advance_on_click(&mut self) -> bool {
+        self.timeline.advance_on_click()
+    }
+
+    /// Seats whose tucked mini-cards should be hidden because their enlarged showdown cards are on the felt.
+    pub fn showdown_seat_ids(&self) -> Vec<usize> {
+        self.showdown_entries.iter().map(|e| e.seat).collect()
+    }
+
+    /// Top-of-table stage banner (title + click prompt).
+    pub fn stage_banner(&self) -> StageBannerState {
+        let Some((stage, _)) = self.timeline.current() else {
+            return StageBannerState::default();
+        };
+
+        let waiting = self.timeline.is_waiting_for_click();
+        let clickable = self.timeline.can_advance_on_click();
+
+        match *stage {
+            ResolutionStage::PresentCards => StageBannerState {
+                title: "Showdown".to_string(),
+                prompt: "Click to continue".to_string(),
+                clickable,
+                waiting_for_click: false,
+            },
+            ResolutionStage::WaitRevealPrompt => StageBannerState {
+                title: "Showdown".to_string(),
+                prompt: "Click anywhere to reveal hands".to_string(),
+                clickable,
+                waiting_for_click: waiting,
+            },
+            ResolutionStage::RevealSeat { entry_index } => StageBannerState {
+                title: format!(
+                    "Revealing Hands ({}/{})",
+                    entry_index + 1,
+                    self.showdown_entries.len()
+                ),
+                prompt: "Click anywhere to skip to next hand".to_string(),
+                clickable,
+                waiting_for_click: false,
+            },
+            ResolutionStage::WinnerSpotlight => StageBannerState {
+                title: "Best Hand!".to_string(),
+                prompt: "Click anywhere to continue".to_string(),
+                clickable,
+                waiting_for_click: false,
+            },
+            ResolutionStage::WaitPayoutPrompt { pot_step_index } => {
+                let (title, prompt) = if let Some(pot) = self.pot_steps.get(pot_step_index) {
+                    if self.pot_steps.len() > 1 {
+                        (
+                            format!("Next: {} (${})", pot.label, pot.amount),
+                            format!("Click anywhere to award {}", pot.label),
+                        )
+                    } else {
+                        (
+                            "Distribute Pot".to_string(),
+                            format!("Click anywhere to award ${}", pot.amount),
+                        )
+                    }
+                } else {
+                    (
+                        "Distribute Pots".to_string(),
+                        "Click anywhere to award chips".to_string(),
+                    )
+                };
+                StageBannerState {
+                    title,
+                    prompt,
+                    clickable,
+                    waiting_for_click: waiting,
+                }
+            }
+            ResolutionStage::AwardPot { pot_step_index } => {
+                let title = self
+                    .pot_steps
+                    .get(pot_step_index)
+                    .map(|p| format!("Awarding {} (${})", p.label, p.amount))
+                    .unwrap_or_else(|| "Awarding Pot".to_string());
+                StageBannerState {
+                    title,
+                    prompt: "Click anywhere to skip".to_string(),
+                    clickable,
+                    waiting_for_click: false,
+                }
+            }
+        }
+    }
+
+    /// Returns `(highlighted, rarity_tier)` for each of the 5 community card slots.
+    pub fn board_highlights(&self) -> [(bool, i32); 5] {
+        let mut out = [(false, 0); 5];
+        let Some((stage, progress)) = self.timeline.current() else {
+            return out;
+        };
+
+        match *stage {
+            ResolutionStage::RevealSeat { entry_index } => {
+                // Highlight board cards once the hole cards finish flipping (~14% in).
+                if progress >= 0.14
+                    && let Some(entry) = self.showdown_entries.get(entry_index)
+                {
+                    let tier = entry.rarity.as_i32();
+                    for &idx in &entry.used_board_indices {
+                        if idx < 5 {
+                            out[idx] = (true, tier);
+                        }
+                    }
+                }
+            }
+            ResolutionStage::WinnerSpotlight => {
+                for entry in &self.showdown_entries {
+                    if entry.is_best_hand_winner {
+                        let tier = RarityTier::Mythic.as_i32();
+                        for &idx in &entry.used_board_indices {
+                            if idx < 5 {
+                                out[idx] = (true, tier);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        out
+    }
+
+    /// Builds enlarged table-side showdown hands for all participating players.
+    pub fn showdown_hands(&self, seat_count: usize) -> Vec<ShowdownHandData> {
+        if self.showdown_entries.is_empty() {
+            return Vec::new();
+        }
+
+        let current = self.timeline.current();
+        let move_progress = match current {
+            Some((ResolutionStage::PresentCards, t)) => easing::ease_out_back(t).clamp(0.0, 1.08),
+            _ => 1.0,
+        };
+
+        let is_spotlight = matches!(current, Some((ResolutionStage::WinnerSpotlight, _)));
+
+        self.showdown_entries
+            .iter()
+            .enumerate()
+            .map(|(idx, entry)| {
+                let already_revealed = self.timeline.completed_stages().iter().any(|s| {
+                    matches!(
+                        s.payload,
+                        ResolutionStage::RevealSeat { entry_index } if entry_index == idx
+                    )
+                });
+                let active_reveal = match current {
+                    Some((ResolutionStage::RevealSeat { entry_index }, t))
+                        if *entry_index == idx =>
+                    {
+                        Some(t)
+                    }
+                    _ => None,
+                };
+
+                let face_up = already_revealed || active_reveal.is_some();
+                let show_badge = already_revealed || active_reveal.is_some_and(|t| t >= 0.14);
+                let highlight_cards =
+                    active_reveal.is_some_and(|t| t >= 0.14) || (is_spotlight && entry.is_best_hand_winner);
+                let highlight_tier = if is_spotlight && entry.is_best_hand_winner {
+                    RarityTier::Mythic.as_i32()
+                } else {
+                    entry.rarity.as_i32()
+                };
+
+                let left_card = entry.hole_cards.first().map_or_else(empty_card_slot, |&c| {
+                    card_to_slint_highlighted(
+                        c,
+                        face_up,
+                        true,
+                        highlight_cards && entry.used_hole_indices[0],
+                        highlight_tier,
+                    )
+                });
+                let right_card = entry.hole_cards.get(1).map_or_else(empty_card_slot, |&c| {
+                    card_to_slint_highlighted(
+                        c,
+                        face_up,
+                        true,
+                        highlight_cards && entry.used_hole_indices[1],
+                        highlight_tier,
+                    )
+                });
+
+                let (ox, oy) = seat_orbit(entry.seat, seat_count);
+                ShowdownHandData {
+                    seat_index: entry.seat as i32,
+                    orbit_x: ox,
+                    orbit_y: oy,
+                    move_progress,
+                    left_card,
+                    right_card,
+                    hand_label: SharedString::from(entry.hand_label.as_str()),
+                    rarity_tier: entry.rarity.as_i32(),
+                    show_badge,
+                    is_active_reveal: active_reveal.is_some(),
+                    is_spotlight_winner: is_spotlight && entry.is_best_hand_winner,
+                }
+            })
+            .collect()
+    }
+
+    /// Flashy winner spotlight banner data during `ResolutionStage::WinnerSpotlight`.
+    pub fn winner_spotlight(&self, seat_names: &[String]) -> WinnerSpotlightState {
+        let Some((ResolutionStage::WinnerSpotlight, t)) = self.timeline.current() else {
+            return WinnerSpotlightState::default();
+        };
+
+        let winners: Vec<&ShowdownEntry> = self
+            .showdown_entries
+            .iter()
+            .filter(|e| e.is_best_hand_winner)
+            .collect();
+        let Some(first) = winners.first() else {
+            return WinnerSpotlightState::default();
+        };
+
+        let title = if winners.len() == 1 {
+            let name = seat_name_or_default(first.seat, seat_names);
+            format!("{name} Wins!")
+        } else {
+            let names: Vec<String> = winners
+                .iter()
+                .map(|w| seat_name_or_default(w.seat, seat_names))
+                .collect();
+            format!("Split Pot — {}", names.join(" & "))
+        };
+
+        WinnerSpotlightState {
+            visible: true,
+            title,
+            hand_label: first.hand_label.clone(),
+            rarity_tier: first.rarity.as_i32(),
+            pulse: easing::pulse(t, 3.0),
+        }
+    }
+
+    pub fn is_pot_animating(&self, pot_index: usize) -> bool {
+        match self.timeline.current() {
+            Some((ResolutionStage::AwardPot { pot_step_index }, _)) => self
+                .pot_steps
+                .get(*pot_step_index)
+                .is_some_and(|p| p.pot_index == pot_index),
+            _ => false,
+        }
+    }
+
+    pub fn is_pot_resolved(&self, pot_index: usize) -> bool {
+        if self.timeline.is_finished() {
+            return self.pot_steps.iter().any(|p| p.pot_index == pot_index);
+        }
+        let completed = self.timeline.completed_stages().iter().any(|s| {
+            matches!(s.payload, ResolutionStage::AwardPot { pot_step_index }
+                if self.pot_steps.get(pot_step_index).is_some_and(|p| p.pot_index == pot_index))
+        });
+        if completed {
+            return true;
+        }
+        matches!(
+            self.timeline.current(),
+            Some((ResolutionStage::AwardPot { pot_step_index }, t))
+                if t >= 0.85 && self.pot_steps.get(*pot_step_index).is_some_and(|p| p.pot_index == pot_index)
+        )
+    }
+
+    /// Seats whose win/net-profit badge should now be visible (revealed as their pot chips land).
+    pub fn revealed_winner_seats(&self) -> Vec<usize> {
+        let mut seats = Vec::new();
+        for (step_idx, pot) in self.pot_steps.iter().enumerate() {
+            let revealed = self.timeline.is_finished()
+                || self.timeline.completed_stages().iter().any(|s| {
+                    matches!(
+                        s.payload,
+                        ResolutionStage::AwardPot { pot_step_index } if pot_step_index == step_idx
+                    )
+                })
+                || matches!(
+                    self.timeline.current(),
+                    Some((ResolutionStage::AwardPot { pot_step_index }, t))
+                        if *pot_step_index == step_idx && t >= 0.72
+                );
+            if revealed {
+                for &(seat, _) in &pot.awards {
+                    if !seats.contains(&seat) {
+                        seats.push(seat);
+                    }
+                }
+            }
+        }
+        seats
+    }
+
+    /// Seats to highlight with the eligible-pot ring.
+    pub fn highlighted_eligible_seats(
+        &self,
+        selected_pot: Option<usize>,
+        all_pots: &[PotDescriptor],
+    ) -> Vec<usize> {
+        if let Some(sel) = selected_pot {
+            return all_pots
+                .iter()
+                .find(|p| p.pot_index == sel)
+                .map(|p| p.eligible_seats.clone())
+                .unwrap_or_default();
+        }
+        match self.timeline.current() {
+            Some((ResolutionStage::AwardPot { pot_step_index }, _))
+            | Some((ResolutionStage::WaitPayoutPrompt { pot_step_index }, _)) => self
+                .pot_steps
+                .get(*pot_step_index)
+                .map(|p| p.eligible_seats.clone())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Computes animated flying chip packets during `ResolutionStage::AwardPot`.
+    pub fn flying_chips(&self, seat_count: usize) -> Vec<FlyingChipData> {
+        let Some((ResolutionStage::AwardPot { pot_step_index }, t)) = self.timeline.current()
+        else {
+            return Vec::new();
+        };
+        let Some(step) = self.pot_steps.get(*pot_step_index) else {
+            return Vec::new();
+        };
+
+        let flight_t = ((t - 0.08) / 0.74).clamp(0.0, 1.0);
+        let eased = easing::ease_out_cubic(flight_t);
+        let arc_lift = 4.0 * flight_t * (1.0 - flight_t);
+
+        let opacity = if t < 0.08 {
+            t / 0.08
+        } else if t > 0.84 {
+            ((1.0 - t) / 0.16).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+
+        step.awards
+            .iter()
+            .map(|&(seat, amount)| {
+                let (ox, oy) = seat_orbit(seat, seat_count);
+                let label = if step.kind == PotKind::Uncalled {
+                    format!("↩ ${amount}")
+                } else {
+                    format!("+${amount}")
+                };
+                FlyingChipData {
+                    label: SharedString::from(label),
+                    kind: step.kind.as_i32(),
+                    target_orbit_x: ox,
+                    target_orbit_y: oy,
+                    progress: eased,
+                    arc_lift,
+                    opacity,
+                }
+            })
+            .collect()
+    }
+
+    /// Bottom payout banner text & kind (rendered cleanly with word-wrap, never truncated).
+    pub fn payout_banner(&self, seat_names: &[String]) -> (String, i32) {
+        if let Some((ResolutionStage::AwardPot { pot_step_index }, _)) = self.timeline.current()
+            && let Some(step) = self.pot_steps.get(*pot_step_index)
+        {
+            let detail = if step.kind == PotKind::Uncalled && step.awards.len() == 1 {
+                let name = seat_name_or_default(step.awards[0].0, seat_names);
+                format!("Returned ${} to {name}", step.awards[0].1)
+            } else if step.awards.len() == 1 {
+                let name = seat_name_or_default(step.awards[0].0, seat_names);
+                format!("{name} won ${}", step.awards[0].1)
+            } else {
+                step.winner_summary.clone()
+            };
+            return (
+                format!("{} (${})  →  {detail}", step.label, step.amount),
+                step.kind.as_i32(),
+            );
+        }
+
+        if self.timeline.is_finished() && self.pot_steps.len() > 1 {
+            let lines: Vec<String> = self
+                .pot_steps
+                .iter()
+                .map(|s| format!("{}: {}", s.label, s.winner_summary))
+                .collect();
+            return (lines.join("\n"), PotKind::Side.as_i32());
+        }
+
+        (String::new(), 0)
+    }
+
+    pub fn to_slint_pots(
+        &self,
+        descriptors: &[PotDescriptor],
+        selected_pot: Option<usize>,
+    ) -> Vec<PotData> {
+        descriptors
+            .iter()
+            .map(|d| PotData {
+                index: d.pot_index as i32,
+                label: SharedString::from(d.label.as_str()),
+                amount: d.amount as i32,
+                kind: d.kind.as_i32(),
+                eligible_names: SharedString::from(d.eligible_names.as_str()),
+                explanation: SharedString::from(d.explanation.as_str()),
+                winner_summary: SharedString::from(d.winner_summary.as_str()),
+                is_resolved: self.is_pot_resolved(d.pot_index),
+                is_animating: self.is_pot_animating(d.pot_index),
+                is_selected: selected_pot == Some(d.pot_index),
+            })
+            .collect()
+    }
+}
+
+fn seat_name_or_default(seat: usize, seat_names: &[String]) -> String {
+    seat_names
+        .get(seat)
+        .cloned()
+        .unwrap_or_else(|| format!("Seat {}", seat + 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use poker_engine::{Pot, TexasHoldem, Variant};
+
+    fn parse_cards(s: &str) -> Vec<Card> {
+        s.split_whitespace()
+            .map(|tok| tok.parse::<Card>().expect("valid card"))
+            .collect()
+    }
+
+    #[test]
+    fn rarity_tiers_map_all_categories_cleanly() {
+        assert_eq!(
+            RarityTier::from_hand_rank(HandRank::new(HandCategory::HighCard, [14, 13, 9, 5, 2])),
+            RarityTier::Common
+        );
+        assert_eq!(
+            RarityTier::from_hand_rank(HandRank::new(HandCategory::OnePair, [10, 14, 9, 5, 0])),
+            RarityTier::Uncommon
+        );
+        assert_eq!(
+            RarityTier::from_hand_rank(HandRank::new(HandCategory::TwoPair, [13, 9, 14, 0, 0])),
+            RarityTier::Rare
+        );
+        assert_eq!(
+            RarityTier::from_hand_rank(HandRank::new(HandCategory::Flush, [14, 11, 8, 4, 2])),
+            RarityTier::Epic
+        );
+        assert_eq!(
+            RarityTier::from_hand_rank(HandRank::new(HandCategory::FullHouse, [10, 6, 0, 0, 0])),
+            RarityTier::Legendary
+        );
+        assert_eq!(
+            RarityTier::from_hand_rank(HandRank::new(HandCategory::StraightFlush, [14, 0, 0, 0, 0])),
+            RarityTier::Mythic
+        );
+    }
+
+    #[test]
+    fn showdown_sequencer_steps_through_reveals_highlights_spotlight_and_payouts() {
+        let holdem = TexasHoldem::no_limit();
+        let board = parse_cards("Ah Kh 9h 4c 2d");
+        let hole0 = parse_cards("Qh Jh"); // Flush (Epic)
+        let hole1 = parse_cards("Ac Ad"); // Three of a Kind (Rare)
+
+        let eval0 = holdem.evaluate_best_hand(&hole0, &board).unwrap();
+        let eval1 = holdem.evaluate_best_hand(&hole1, &board).unwrap();
+
+        let entries = vec![
+            ShowdownEntry::new(0, hole0, eval0.rank, eval0.best_five, &board),
+            ShowdownEntry::new(1, hole1, eval1.rank, eval1.best_five, &board),
+        ];
+
+        let names = vec!["Alice".into(), "Bob".into()];
+        let pots = vec![Pot {
+            amount: 400,
+            eligible_seats: vec![0, 1],
+        }];
+        let awards = vec![(0, vec![(0, 400)])];
+        let pot_steps = crate::screens::active_table::payouts::describe_pots(
+            &pots,
+            &names,
+            &awards,
+            true,
+            true,
+            &[0, 1],
+        );
+
+        let mut seq = HandResolutionSequencer::default();
+        seq.start(entries, pot_steps, PayoutPacing::StepByStep);
+
+        // 1. Starts in PresentCards -> tick to finish -> lands on WaitRevealPrompt.
+        assert!(seq.is_animating());
+        assert!(!seq.tick(PRESENT_CARDS_SECS + 0.05));
+        assert!(seq.stage_banner().waiting_for_click);
+        assert_eq!(seq.stage_banner().title, "Showdown");
+
+        // 2. Click starts RevealSeat(0).
+        assert!(seq.advance_on_click());
+        assert!(seq.tick(0.6)); // past flip threshold -> board cards 0, 1, 2 (hearts) highlighted
+        let hl = seq.board_highlights();
+        assert!(hl[0].0 && hl[1].0 && hl[2].0);
+        assert!(!hl[3].0 && !hl[4].0);
+
+        // 3. Click mid-reveal skips only seat 0 -> seat 0 stays revealed, seat 1 begins revealing.
+        assert!(seq.advance_on_click());
+        assert!(seq.tick(0.6));
+        let hands = seq.showdown_hands(2);
+        assert!(hands[0].show_badge);
+        assert!(hands[1].show_badge);
+        // Board highlight moved to seat 1's used cards (Ah, Kh, 9h -> index 0 is Ah for trips Aces).
+        let hl2 = seq.board_highlights();
+        assert!(hl2[0].0);
+
+        // 4. Click skips seat 1 -> lands on WinnerSpotlight.
+        assert!(seq.advance_on_click());
+        let spotlight = seq.winner_spotlight(&names);
+        assert!(spotlight.visible);
+        assert_eq!(spotlight.title, "Alice Wins!");
+        assert_eq!(spotlight.hand_label, "Flush");
+
+        // 5. Click skips spotlight -> WaitPayoutPrompt (StepByStep).
+        assert!(seq.advance_on_click());
+        assert!(seq.stage_banner().waiting_for_click);
+
+        // 6. Click starts AwardPot(0) -> tick to finish.
+        assert!(seq.advance_on_click());
+        assert!(seq.tick(0.5));
+        assert_eq!(seq.flying_chips(2).len(), 1);
+        assert!(!seq.tick(AWARD_POT_SECS));
+        assert!(seq.is_finished());
+        assert_eq!(seq.revealed_winner_seats(), vec![0]);
+    }
+}

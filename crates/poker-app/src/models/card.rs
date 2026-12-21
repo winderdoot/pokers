@@ -23,7 +23,23 @@ pub fn make_card(rank: &str, suit_index: i32, face_up: bool, dealt: bool) -> Car
         suit_index,
         face_up,
         dealt,
+        highlighted: false,
+        highlight_tier: 0,
     }
+}
+
+/// Converts a `poker_engine::Card` into a Slint `CardData` struct with optional highlight state.
+pub fn card_to_slint_highlighted(
+    card: Card,
+    face_up: bool,
+    dealt: bool,
+    highlighted: bool,
+    highlight_tier: i32,
+) -> CardData {
+    let mut data = card_to_slint(card, face_up, dealt);
+    data.highlighted = highlighted;
+    data.highlight_tier = highlight_tier;
+    data
 }
 
 /// Converts a `poker_engine::Card` into a Slint `CardData` struct.

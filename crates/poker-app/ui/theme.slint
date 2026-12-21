@@ -35,6 +35,23 @@ export global Theme {
     out property <color> suit-hearts: #dc2626;
     out property <color> suit-diamonds: #dc2626;
     out property <color> suit-clubs: #18181b;
+
+    // RPG rarity tiers for poker hand strength
+    out property <color> rarity-common: #e2e8f0;     // High Card
+    out property <color> rarity-uncommon: #22c55e;   // One Pair
+    out property <color> rarity-rare: #3b82f6;       // Two Pair, Three of a Kind
+    out property <color> rarity-epic: #a855f7;       // Straight, Flush
+    out property <color> rarity-legendary: #f97316;  // Full House, Four of a Kind
+    out property <color> rarity-mythic: #facc15;     // Straight Flush, Royal Flush
+
+    pure public function rarity-color(tier: int) -> color {
+        if tier == 1 { return rarity-uncommon; }
+        if tier == 2 { return rarity-rare; }
+        if tier == 3 { return rarity-epic; }
+        if tier == 4 { return rarity-legendary; }
+        if tier >= 5 { return rarity-mythic; }
+        return rarity-common;
+    }
 }
 
 export struct SeatData {
@@ -86,6 +103,22 @@ export struct CardData {
     suit-index: int,      // 0: spades, 1: hearts, 2: diamonds, 3: clubs
     face-up: bool,
     dealt: bool,
+    highlighted: bool,
+    highlight-tier: int,
+}
+
+export struct ShowdownHandData {
+    seat-index: int,
+    orbit-x: float,
+    orbit-y: float,
+    move-progress: float,
+    left-card: CardData,
+    right-card: CardData,
+    hand-label: string,
+    rarity-tier: int,
+    show-badge: bool,
+    is-active-reveal: bool,
+    is-spotlight-winner: bool,
 }
 
 export struct AnimatedCardData {

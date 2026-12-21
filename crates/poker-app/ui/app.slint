@@ -1,11 +1,12 @@
-import { Theme, SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData } from "theme.slint";
+import { Theme, SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData } from "theme.slint";
 import { LauncherView } from "launcher.slint";
 import { TableSetupView } from "table_setup.slint";
 import { ActiveTableView } from "active_table.slint";
 import { DeckViewerView } from "deck_viewer.slint";
 import { AnimationViewerView } from "animation_viewer.slint";
+import { OptionsModal } from "options_modal.slint";
 
-export { SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData }
+export { SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData }
 
 export component AppWindow inherits Window {
     title: "Poker Table Simulator";
@@ -41,6 +42,18 @@ export component AppWindow inherits Window {
     in property <string> payout-banner: "";
     in property <int> payout-banner-kind: 0;
     in property <[FlyingChipData]> flying-chips;
+    in property <[ShowdownHandData]> showdown-hands;
+    in property <string> stage-title: "";
+    in property <string> stage-prompt: "";
+    in property <bool> stage-clickable: false;
+    in property <bool> stage-waiting-for-click: false;
+    in property <bool> spotlight-visible: false;
+    in property <string> spotlight-title: "";
+    in property <string> spotlight-hand-label: "";
+    in property <int> spotlight-rarity-tier: 0;
+    in property <float> spotlight-pulse: 0.0;
+    in-out property <bool> options-modal-open: false;
+    in property <int> payout-pacing: 0;
     in property <[string]> hand-log;
     in property <string> table-headline: "Texas Hold'em";
     in property <bool> can-next-hand: false;
@@ -67,6 +80,8 @@ export component AppWindow inherits Window {
     callback action-check-or-call();
     callback action-bet-or-raise(int);
     callback select-pot(int);
+    callback advance-stage();
+    callback set-payout-pacing(int);
     callback toggle-deck-card(int);
     callback set-all-deck-cards(bool);
     callback select-animation(int);
@@ -79,6 +94,7 @@ export component AppWindow inherits Window {
         play-table => { root.current-screen = 1; }
         open-deck-viewer => { root.current-screen = 3; }
         open-animation-viewer => { root.current-screen = 4; }
+        open-options => { root.options-modal-open = true; }
     }
 
     if current-screen == 1 : TableSetupView {
@@ -116,6 +132,16 @@ export component AppWindow inherits Window {
         payout-banner: root.payout-banner;
         payout-banner-kind: root.payout-banner-kind;
         flying-chips: root.flying-chips;
+        showdown-hands: root.showdown-hands;
+        stage-title: root.stage-title;
+        stage-prompt: root.stage-prompt;
+        stage-clickable: root.stage-clickable;
+        stage-waiting-for-click: root.stage-waiting-for-click;
+        spotlight-visible: root.spotlight-visible;
+        spotlight-title: root.spotlight-title;
+        spotlight-hand-label: root.spotlight-hand-label;
+        spotlight-rarity-tier: root.spotlight-rarity-tier;
+        spotlight-pulse: root.spotlight-pulse;
         hand-log: root.hand-log;
         table-headline: root.table-headline;
         can-next-hand: root.can-next-hand;
@@ -138,6 +164,8 @@ export component AppWindow inherits Window {
         action-check-or-call => { root.action-check-or-call(); }
         action-bet-or-raise(amount) => { root.action-bet-or-raise(amount); }
         select-pot(idx) => { root.select-pot(idx); }
+        advance-stage => { root.advance-stage(); }
+        open-options => { root.options-modal-open = true; }
     }
 
     if current-screen == 3 : DeckViewerView {
@@ -166,5 +194,15 @@ export component AppWindow inherits Window {
         select-animation(idx) => { root.select-animation(idx); }
         play-animation => { root.play-animation(); }
         reset-animation => { root.reset-animation(); }
+    }
+
+    if root.options-modal-open : OptionsModal {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        payout-pacing: root.payout-pacing;
+        select-payout-pacing(mode) => { root.set-payout-pacing(mode); }
+        close => { root.options-modal-open = false; }
     }
 }
