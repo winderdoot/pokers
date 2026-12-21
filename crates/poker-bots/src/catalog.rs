@@ -44,28 +44,33 @@ pub fn default_free_models() -> Vec<FreeModelEntry> {
             tier: ModelTier::AutoRouter,
         },
         FreeModelEntry {
-            id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free".to_string(),
-            display_name: "Nemotron 3 Nano 30B (Free)".to_string(),
+            id: "liquid/lfm-3-1.7b:free".to_string(),
+            display_name: "LiquidAI: LFM3-1.7B (free)".to_string(),
             tier: ModelTier::SmallFast,
         },
         FreeModelEntry {
             id: "nvidia/nemotron-3.5-lightning:free".to_string(),
-            display_name: "Nemotron 3.5 Lightning (Free)".to_string(),
+            display_name: "NVIDIA: Nemotron 3.5 Lightning (free)".to_string(),
             tier: ModelTier::SmallFast,
         },
         FreeModelEntry {
-            id: "google/gemma-3-12b-it:free".to_string(),
-            display_name: "Gemma 3 12B (Free)".to_string(),
+            id: "scaledown/toolcall-fast:free".to_string(),
+            display_name: "ScaleDown: Toolcall Fast (free)".to_string(),
             tier: ModelTier::SmallFast,
         },
         FreeModelEntry {
-            id: "google/gemma-3-27b-it:free".to_string(),
-            display_name: "Gemma 3 27B (Free)".to_string(),
+            id: "google/gemma-4-26b-a4b-it:free".to_string(),
+            display_name: "Google: Gemma 4 26B A4B (free)".to_string(),
             tier: ModelTier::Medium,
         },
         FreeModelEntry {
-            id: "meta-llama/llama-3.2-3b-instruct:free".to_string(),
-            display_name: "Llama 3.2 3B (Free)".to_string(),
+            id: "google/gemma-4-31b-it:free".to_string(),
+            display_name: "Google: Gemma 4 31B (free)".to_string(),
+            tier: ModelTier::Medium,
+        },
+        FreeModelEntry {
+            id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free".to_string(),
+            display_name: "NVIDIA: Nemotron 3 Nano Omni (free)".to_string(),
             tier: ModelTier::SmallFast,
         },
     ]
@@ -73,14 +78,16 @@ pub fn default_free_models() -> Vec<FreeModelEntry> {
 
 #[derive(Debug, Deserialize)]
 struct ModelsResponse {
+    #[serde(default)]
     data: Vec<RawModel>,
 }
 
 #[derive(Debug, Deserialize)]
 struct RawModel {
-    id: String,
     #[serde(default)]
-    name: String,
+    id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
     #[serde(default)]
     pricing: Option<RawPricing>,
 }
@@ -88,9 +95,17 @@ struct RawModel {
 #[derive(Debug, Deserialize)]
 struct RawPricing {
     #[serde(default)]
-    prompt: String,
+    prompt: Option<serde_json::Value>,
     #[serde(default)]
-    completion: String,
+    completion: Option<serde_json::Value>,
+}
+
+fn is_zero_price(val: Option<&serde_json::Value>) -> bool {
+    match val {
+        Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok() == Some(0.0),
+        Some(serde_json::Value::Number(n)) => n.as_f64() == Some(0.0),
+        _ => false,
+    }
 }
 
 /// Fetches the live list of `:free` models from OpenRouter's public `/api/v1/models` endpoint
@@ -129,25 +144,26 @@ pub fn parse_free_models_json(json_str: &str) -> Result<Vec<FreeModelEntry>, Str
     });
 
     for m in parsed.data {
-        if m.id == OPENROUTER_FREE_ROUTER {
+        let Some(id) = m.id else {
+            continue;
+        };
+        if id.is_empty() || id == OPENROUTER_FREE_ROUTER || id.starts_with('~') {
             continue;
         }
-        let is_free = m.id.ends_with(":free")
+        let is_free = id.ends_with(":free")
             || m.pricing.as_ref().is_some_and(|p| {
-                p.prompt.parse::<f64>().ok() == Some(0.0)
-                    && p.completion.parse::<f64>().ok() == Some(0.0)
+                is_zero_price(p.prompt.as_ref()) && is_zero_price(p.completion.as_ref())
             });
         if !is_free {
             continue;
         }
-        let display_name = if m.name.trim().is_empty() {
-            m.id.clone()
-        } else {
-            m.name.trim().to_string()
+        let display_name = match m.name.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => name.to_string(),
+            _ => id.clone(),
         };
-        let tier = classify_model_tier(&m.id, &display_name);
+        let tier = classify_model_tier(&id, &display_name);
         entries.push(FreeModelEntry {
-            id: m.id,
+            id,
             display_name,
             tier,
         });
@@ -189,12 +205,14 @@ fn classify_model_tier(id: &str, name: &str) -> ModelTier {
         "12b",
         "14b",
     ];
-    if tokens.iter().any(|t| small_tokens.contains(t)) {
+    if tokens.iter().any(|t| small_tokens.contains(t)) || lower.contains("1.7b") || lower.contains("1.5b") {
         return ModelTier::SmallFast;
     }
 
     // Medium indicators (20b..35b, medium, small)
-    let medium_tokens = ["20b", "22b", "24b", "27b", "30b", "32b", "medium", "small"];
+    let medium_tokens = [
+        "20b", "22b", "24b", "26b", "27b", "30b", "31b", "32b", "medium", "small",
+    ];
     if tokens.iter().any(|t| medium_tokens.contains(t)) {
         return ModelTier::Medium;
     }
@@ -225,5 +243,21 @@ mod tests {
         assert_eq!(models[2].tier, ModelTier::Medium);
         assert_eq!(models[3].id, "acme/huge-400b:free");
         assert_eq!(models[3].tier, ModelTier::OtherFree);
+    }
+
+    #[test]
+    fn handles_null_fields_numeric_pricing_and_skips_tilde_aliases() {
+        let sample = r#"{
+            "data": [
+                {"id": "~z-ai/glm-latest:free", "name": "Alias", "pricing": {"prompt": "0", "completion": "0"}},
+                {"id": "null-price/model", "name": null, "pricing": {"prompt": null, "completion": null}},
+                {"id": "liquid/lfm-3-1.7b:free", "name": "LiquidAI: LFM3-1.7B (free)", "pricing": {"prompt": 0, "completion": 0}}
+            ]
+        }"#;
+        let models = parse_free_models_json(sample).expect("parse resiliently");
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, OPENROUTER_FREE_ROUTER);
+        assert_eq!(models[1].id, "liquid/lfm-3-1.7b:free");
+        assert_eq!(models[1].tier, ModelTier::SmallFast);
     }
 }

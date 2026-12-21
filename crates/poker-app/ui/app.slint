@@ -27,6 +27,7 @@ export component AppWindow inherits Window {
     in-out property <string> edit-name: "";
     in-out property <string> edit-llm-model: "openrouter/free";
     in property <[FreeModelItem]> free-models;
+    in property <string> free-models-status: "";
 
     in property <[CardData]> community-cards;
     in property <[CardData]> deck-cards;
@@ -133,6 +134,7 @@ export component AppWindow inherits Window {
         can-start: root.can-start;
         unassigned-count: root.unassigned-count;
         free-models: root.free-models;
+        free-models-status: root.free-models-status;
         api-key-ok: root.api-key-ok;
         selected-seat-index <=> root.selected-seat-index;
         edit-name <=> root.edit-name;

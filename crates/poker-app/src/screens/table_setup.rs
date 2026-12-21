@@ -33,6 +33,9 @@ impl TableSetupController {
         self.roster.borrow().sync_to_ui(ui);
         ui.set_free_models(models_to_slint(&default_free_models()));
 
+        // Auto-fetch live `:free` models from OpenRouter on startup so retired slugs don't linger.
+        spawn_free_model_refresh(ui.as_weak());
+
         // + Add Empty Seat
         {
             let ui_weak = ui.as_weak();
@@ -116,17 +119,35 @@ impl TableSetupController {
         {
             let ui_weak = ui.as_weak();
             ui.on_refresh_free_models(move || {
-                let ui_weak = ui_weak.clone();
-                std::thread::spawn(move || {
-                    if let Ok(models) = fetch_free_models() {
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = ui_weak.upgrade() {
-                                ui.set_free_models(models_to_slint(&models));
-                            }
-                        });
-                    }
-                });
+                spawn_free_model_refresh(ui_weak.clone());
             });
         }
     }
+}
+
+fn spawn_free_model_refresh(ui_weak: slint::Weak<AppWindow>) {
+    if let Some(ui) = ui_weak.upgrade() {
+        ui.set_free_models_status(SharedString::from("Fetching live :free models..."));
+    }
+    std::thread::spawn(move || {
+        let result = fetch_free_models();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                match result {
+                    Ok(models) => {
+                        let count = models.len();
+                        ui.set_free_models(models_to_slint(&models));
+                        ui.set_free_models_status(SharedString::from(format!(
+                            "Loaded {count} live :free models"
+                        )));
+                    }
+                    Err(err) => {
+                        ui.set_free_models_status(SharedString::from(format!(
+                            "Offline/fallback ({err})"
+                        )));
+                    }
+                }
+            }
+        });
+    });
 }

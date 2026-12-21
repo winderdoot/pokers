@@ -99,6 +99,7 @@ export component TableSetupView inherits Rectangle {
     in property <bool> can-start: false;
     in property <int> unassigned-count: 0;
     in property <[FreeModelItem]> free-models;
+    in property <string> free-models-status: "";
     in property <bool> api-key-ok: false;
 
     in-out property <int> selected-seat-index: -1;
@@ -710,6 +711,13 @@ export component TableSetupView inherits Rectangle {
                                 selected: current.llm-persona == "chaos";
                                 clicked => { root.set-seat-llm-config(root.selected-seat-index, current.llm-model, "chaos"); }
                             }
+                        }
+
+                        if root.free-models-status != "" : Text {
+                            text: root.free-models-status;
+                            color: Theme.text-muted;
+                            font-size: 9px;
+                            overflow: elide;
                         }
 
                         if !root.api-key-ok : Text {
