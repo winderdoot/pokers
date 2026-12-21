@@ -1,10 +1,23 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use slint::{ComponentHandle, SharedString};
+use poker_bots::{FreeModelEntry, LlmPersona, default_free_models, fetch_free_models};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::AppWindow;
 use crate::models::seat::{SeatRole, SeatRoster};
+use crate::{AppWindow, FreeModelItem};
+
+fn models_to_slint(models: &[FreeModelEntry]) -> ModelRc<FreeModelItem> {
+    let items: Vec<FreeModelItem> = models
+        .iter()
+        .map(|m| FreeModelItem {
+            id: SharedString::from(m.id.as_str()),
+            label: SharedString::from(m.display_name.as_str()),
+            tier: SharedString::from(m.tier.badge()),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
 
 /// Coordinates interactions on the Interactive Table Setup screen (`ui/table_setup.slint`).
 pub struct TableSetupController {
@@ -18,6 +31,7 @@ impl TableSetupController {
 
     pub fn bind(self, ui: &AppWindow) {
         self.roster.borrow().sync_to_ui(ui);
+        ui.set_free_models(models_to_slint(&default_free_models()));
 
         // + Add Empty Seat
         {
@@ -47,7 +61,7 @@ impl TableSetupController {
             });
         }
 
-        // Select Seat (opens popover and populates edit-name)
+        // Select Seat (opens popover and populates edit-name & edit-llm-model)
         {
             let ui_weak = ui.as_weak();
             let roster = self.roster.clone();
@@ -58,6 +72,7 @@ impl TableSetupController {
                 {
                     ui.set_selected_seat_index(idx);
                     ui.set_edit_name(SharedString::from(seat.name.as_str()));
+                    ui.set_edit_llm_model(SharedString::from(seat.llm_model_id.as_str()));
                 }
             });
         }
@@ -65,7 +80,7 @@ impl TableSetupController {
         // Assign Seat Role & Name
         {
             let ui_weak = ui.as_weak();
-            let roster = self.roster;
+            let roster = self.roster.clone();
             ui.on_assign_seat(move |idx, role, name| {
                 let mut roster_mut = roster.borrow_mut();
                 let parsed_role = SeatRole::from_slint_str(role.as_str());
@@ -74,8 +89,43 @@ impl TableSetupController {
                     && let Some(ui) = ui_weak.upgrade()
                 {
                     ui.set_edit_name(SharedString::from(final_name.as_str()));
+                    if let Some(seat) = roster_mut.seat(idx as usize) {
+                        ui.set_edit_llm_model(SharedString::from(seat.llm_model_id.as_str()));
+                    }
                     roster_mut.sync_to_ui(&ui);
                 }
+            });
+        }
+
+        // Configure Seat LLM Model & Persona
+        {
+            let ui_weak = ui.as_weak();
+            let roster = self.roster;
+            ui.on_set_seat_llm_config(move |idx, model_id, persona_str| {
+                let mut roster_mut = roster.borrow_mut();
+                let persona = LlmPersona::from_str_id(persona_str.as_str());
+                if roster_mut.set_seat_llm_config(idx as usize, model_id.as_str(), persona)
+                    && let Some(ui) = ui_weak.upgrade()
+                {
+                    roster_mut.sync_to_ui(&ui);
+                }
+            });
+        }
+
+        // Refresh live `:free` models from OpenRouter on a background thread
+        {
+            let ui_weak = ui.as_weak();
+            ui.on_refresh_free_models(move || {
+                let ui_weak = ui_weak.clone();
+                std::thread::spawn(move || {
+                    if let Ok(models) = fetch_free_models() {
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = ui_weak.upgrade() {
+                                ui.set_free_models(models_to_slint(&models));
+                            }
+                        });
+                    }
+                });
             });
         }
     }

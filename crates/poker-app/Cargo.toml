@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 poker-engine = { path = "../poker-engine" }
+poker-bots = { path = "../poker-bots" }
 rand = "0.9"
 slint = "1.19"
 cpal = "0.15"

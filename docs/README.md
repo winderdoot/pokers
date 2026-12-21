@@ -6,7 +6,7 @@ This folder holds project requirements, architecture decisions, and design speci
 - [ui-requirements.md](ui-requirements.md) — Rough UI requirements for the initial Slint prototype (Launcher, Interactive Table Setup, Active Table, and card interactions).
 - [frontend-architecture.md](frontend-architecture.md) — Rust code organization guidelines for `crates/poker-app` (composition root, per-screen controllers, and shared UI models).
 - [backend-architecture.md](backend-architecture.md) — Requirements, module layout, state machine design, and variant extensibility for `crates/poker-engine`.
+- [bots-architecture.md](bots-architecture.md) — Architecture decisions and guidelines for `crates/poker-bots` (heuristic bot archetypes and OpenRouter LLM integration).
 
 ## Planned
-- Bot & LLM integration specs
 - Headless simulation metrics & plotting requirements

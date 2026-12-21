@@ -1,4 +1,4 @@
-use poker_engine::{Card, HandCategory, HandRank};
+use poker_engine::{Card, EvaluatedHand, HandCategory, HandRank};
 use slint::SharedString;
 
 use crate::animations::easing;
@@ -43,16 +43,20 @@ impl RarityTier {
     }
 }
 
-/// One participant's showdown hand, evaluated rank, and exact cards used.
+/// One participant's showdown hand, evaluated rank, and separated primary vs. kicker highlights.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShowdownEntry {
     pub seat: usize,
     pub hole_cards: Vec<Card>,
     pub hand_rank: HandRank,
+    pub evaluated: EvaluatedHand,
+    pub board_snapshot: Vec<Card>,
     pub hand_label: String,
     pub rarity: RarityTier,
-    pub used_board_indices: Vec<usize>,
-    pub used_hole_indices: [bool; 2],
+    /// Board card highlight kind per index (`0` = none, `1` = primary made hand, `2` = kicker).
+    pub board_highlight_kinds: [i32; 5],
+    /// Hole card highlight kind per slot (`0` = none, `1` = primary made hand, `2` = kicker).
+    pub hole_highlight_kinds: [i32; 2],
     pub is_best_hand_winner: bool,
 }
 
@@ -64,28 +68,49 @@ impl ShowdownEntry {
         best_five: [Card; 5],
         board: &[Card],
     ) -> Self {
-        let used_board_indices: Vec<usize> = board
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| best_five.contains(c))
-            .map(|(i, _)| i)
-            .collect();
-
-        let used_hole_indices = [
-            hole_cards.first().is_some_and(|c| best_five.contains(c)),
-            hole_cards.get(1).is_some_and(|c| best_five.contains(c)),
-        ];
-
-        Self {
+        let evaluated = EvaluatedHand {
+            rank: hand_rank,
+            best_five,
+        };
+        let mut entry = Self {
             seat,
             hole_cards,
             hand_rank,
+            evaluated,
+            board_snapshot: board.to_vec(),
             hand_label: hand_rank.to_string(),
             rarity: RarityTier::from_hand_rank(hand_rank),
-            used_board_indices,
-            used_hole_indices,
+            board_highlight_kinds: [0; 5],
+            hole_highlight_kinds: [0; 2],
             is_best_hand_winner: false,
+        };
+        entry.recompute_highlights(&[]);
+        entry
+    }
+
+    /// Recomputes `board_highlight_kinds` and `hole_highlight_kinds` using
+    /// `EvaluatedHand::relevant_cards(opponents)` so only the core made hand (`1`)
+    /// and meaningful tiebreaker kicker(s) (`2`) are highlighted.
+    pub fn recompute_highlights(&mut self, opponents: &[EvaluatedHand]) {
+        let breakdown = self.evaluated.relevant_cards(opponents);
+        let mut board_kinds = [0i32; 5];
+        for (i, card) in self.board_snapshot.iter().enumerate().take(5) {
+            if breakdown.primary.contains(card) {
+                board_kinds[i] = 1;
+            } else if breakdown.kickers.contains(card) {
+                board_kinds[i] = 2;
+            }
         }
+        let mut hole_kinds = [0i32; 2];
+        for (i, card) in self.hole_cards.iter().enumerate().take(2) {
+            if breakdown.primary.contains(card) {
+                hole_kinds[i] = 1;
+            } else if breakdown.kickers.contains(card) {
+                hole_kinds[i] = 2;
+            }
+        }
+        self.board_highlight_kinds = board_kinds;
+        self.hole_highlight_kinds = hole_kinds;
     }
 }
 
@@ -217,7 +242,19 @@ impl HandResolutionSequencer {
         pot_steps: Vec<PotDescriptor>,
         pacing: PayoutPacing,
     ) {
-        // Mark the overall strongest hand winner(s) for the flashy spotlight.
+        // Recompute each seat's primary vs. meaningful kicker highlights against all other
+        // showdown hands, and mark the overall strongest hand winner(s).
+        let all_evals: Vec<EvaluatedHand> = showdown_entries.iter().map(|e| e.evaluated).collect();
+        for (idx, entry) in showdown_entries.iter_mut().enumerate() {
+            let opponents: Vec<EvaluatedHand> = all_evals
+                .iter()
+                .enumerate()
+                .filter(|&(i, _)| i != idx)
+                .map(|(_, &ev)| ev)
+                .collect();
+            entry.recompute_highlights(&opponents);
+        }
+
         if let Some(best_rank) = showdown_entries.iter().map(|e| e.hand_rank).max() {
             for entry in &mut showdown_entries {
                 entry.is_best_hand_winner = entry.hand_rank == best_rank;
@@ -412,42 +449,60 @@ impl HandResolutionSequencer {
         }
     }
 
-    /// Returns `(highlighted, rarity_tier)` for each of the 5 community card slots.
-    pub fn board_highlights(&self) -> [(bool, i32); 5] {
-        let mut out = [(false, 0); 5];
+    /// Identifies which seat (or winner spotlight) currently owns the active card highlight.
+    ///
+    /// Highlights persist across click-through wait stages (`WaitRevealPrompt`, `WaitSpotlightPrompt`,
+    /// `WaitPayoutPrompt { pot_step_index: 0 }`) until the user clicks to begin the next stage!
+    fn active_highlight_source(&self) -> HighlightSource {
         let Some((stage, progress)) = self.timeline.current() else {
-            return out;
+            return HighlightSource::None;
         };
-
         match *stage {
-            ResolutionStage::RevealSeat { entry_index } => {
-                // Highlight board cards once the hole cards finish flipping (~14% in).
-                if progress >= 0.14
-                    && let Some(entry) = self.showdown_entries.get(entry_index)
-                {
+            ResolutionStage::RevealSeat { entry_index } if progress >= 0.14 => {
+                HighlightSource::Seat(entry_index)
+            }
+            ResolutionStage::WaitRevealPrompt { entry_index } if entry_index > 0 => {
+                HighlightSource::Seat(entry_index - 1)
+            }
+            ResolutionStage::WaitSpotlightPrompt if !self.showdown_entries.is_empty() => {
+                HighlightSource::Seat(self.showdown_entries.len() - 1)
+            }
+            ResolutionStage::WinnerSpotlight
+            | ResolutionStage::WaitPayoutPrompt { pot_step_index: 0 } => HighlightSource::Winners,
+            _ => HighlightSource::None,
+        }
+    }
+
+    /// Returns `(highlight_kind, rarity_tier)` for each of the 5 community card slots.
+    ///
+    /// `highlight_kind`: `0` = none, `1` = primary made hand, `2` = kicker tiebreaker.
+    pub fn board_highlights(&self) -> [(i32, i32); 5] {
+        let mut out = [(0, 0); 5];
+        match self.active_highlight_source() {
+            HighlightSource::Seat(entry_index) => {
+                if let Some(entry) = self.showdown_entries.get(entry_index) {
                     let tier = entry.rarity.as_i32();
-                    for &idx in &entry.used_board_indices {
-                        if idx < 5 {
-                            out[idx] = (true, tier);
+                    for (idx, &kind) in entry.board_highlight_kinds.iter().enumerate() {
+                        if kind > 0 {
+                            out[idx] = (kind, tier);
                         }
                     }
                 }
             }
-            ResolutionStage::WinnerSpotlight => {
+            HighlightSource::Winners => {
+                let tier = RarityTier::Mythic.as_i32();
                 for entry in &self.showdown_entries {
                     if entry.is_best_hand_winner {
-                        let tier = RarityTier::Mythic.as_i32();
-                        for &idx in &entry.used_board_indices {
-                            if idx < 5 {
-                                out[idx] = (true, tier);
+                        for (idx, &kind) in entry.board_highlight_kinds.iter().enumerate() {
+                            if kind > 0 && (out[idx].0 == 0 || kind == 1) {
+                                out[idx] = (kind, tier);
                             }
                         }
                     }
                 }
             }
-            _ => {}
+            HighlightSource::None => {}
         }
-
         out
     }
 
@@ -463,7 +518,8 @@ impl HandResolutionSequencer {
             _ => 1.0,
         };
 
-        let is_spotlight = matches!(current, Some((ResolutionStage::WinnerSpotlight, _)));
+        let highlight_source = self.active_highlight_source();
+        let is_spotlight = matches!(highlight_source, HighlightSource::Winners);
 
         self.showdown_entries
             .iter()
@@ -486,31 +542,33 @@ impl HandResolutionSequencer {
 
                 let face_up = already_revealed || active_reveal.is_some();
                 let show_badge = already_revealed || active_reveal.is_some_and(|t| t >= 0.14);
-                let highlight_cards =
-                    active_reveal.is_some_and(|t| t >= 0.14) || (is_spotlight && entry.is_best_hand_winner);
+                let is_highlighted_seat = match highlight_source {
+                    HighlightSource::Seat(seat_idx) => seat_idx == idx,
+                    HighlightSource::Winners => entry.is_best_hand_winner,
+                    HighlightSource::None => false,
+                };
                 let highlight_tier = if is_spotlight && entry.is_best_hand_winner {
                     RarityTier::Mythic.as_i32()
                 } else {
                     entry.rarity.as_i32()
                 };
 
+                let left_kind = if is_highlighted_seat {
+                    entry.hole_highlight_kinds[0]
+                } else {
+                    0
+                };
+                let right_kind = if is_highlighted_seat {
+                    entry.hole_highlight_kinds[1]
+                } else {
+                    0
+                };
+
                 let left_card = entry.hole_cards.first().map_or_else(empty_card_slot, |&c| {
-                    card_to_slint_highlighted(
-                        c,
-                        face_up,
-                        true,
-                        highlight_cards && entry.used_hole_indices[0],
-                        highlight_tier,
-                    )
+                    card_to_slint_highlighted(c, face_up, true, left_kind, highlight_tier)
                 });
                 let right_card = entry.hole_cards.get(1).map_or_else(empty_card_slot, |&c| {
-                    card_to_slint_highlighted(
-                        c,
-                        face_up,
-                        true,
-                        highlight_cards && entry.used_hole_indices[1],
-                        highlight_tier,
-                    )
+                    card_to_slint_highlighted(c, face_up, true, right_kind, highlight_tier)
                 });
 
                 let (ox, oy) = seat_orbit(entry.seat, seat_count);
@@ -524,7 +582,7 @@ impl HandResolutionSequencer {
                     hand_label: SharedString::from(entry.hand_label.as_str()),
                     rarity_tier: entry.rarity.as_i32(),
                     show_badge,
-                    is_active_reveal: active_reveal.is_some(),
+                    is_active_reveal: matches!(highlight_source, HighlightSource::Seat(s) if s == idx),
                     is_spotlight_winner: is_spotlight && entry.is_best_hand_winner,
                 }
             })
@@ -742,6 +800,13 @@ impl HandResolutionSequencer {
             })
             .collect()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HighlightSource {
+    None,
+    Seat(usize),
+    Winners,
 }
 
 fn build_stages(
@@ -983,38 +1048,53 @@ mod tests {
 
         // 2. Click starts RevealSeat(0).
         assert!(seq.advance_on_click());
-        assert!(seq.tick(0.6)); // past flip threshold -> board cards 0, 1, 2 (hearts) highlighted
+        assert!(seq.tick(0.6)); // past flip threshold -> board cards 0, 1, 2 (hearts) highlighted as primary (1)
         let hl = seq.board_highlights();
-        assert!(hl[0].0 && hl[1].0 && hl[2].0);
-        assert!(!hl[3].0 && !hl[4].0);
+        assert_eq!(hl[0].0, 1);
+        assert_eq!(hl[1].0, 1);
+        assert_eq!(hl[2].0, 1);
+        assert_eq!(hl[3].0, 0);
+        assert_eq!(hl[4].0, 0);
 
-        // 3. Click mid-reveal skips seat 0 -> StepByStep pauses before seat 1!
+        // 3. Click mid-reveal skips seat 0 -> StepByStep pauses before seat 1, keeping seat 0's highlight active!
         assert!(seq.advance_on_click());
         assert!(seq.stage_banner().waiting_for_click);
+        let held_hl = seq.board_highlights();
+        assert_eq!(held_hl[0].0, 1);
+        assert_eq!(held_hl[1].0, 1);
+        assert_eq!(held_hl[2].0, 1);
+
         assert!(seq.advance_on_click());
         assert!(seq.tick(0.6));
         let hands = seq.showdown_hands(2);
         assert!(hands[0].show_badge);
         assert!(hands[1].show_badge);
-        // Board highlight moved to seat 1's used cards (Ah, Kh, 9h -> index 0 is Ah for trips Aces).
+        // Board highlight moved to seat 1's Trips Aces (Ah primary=1, Kh best kicker=2, 9h not needed=0).
         let hl2 = seq.board_highlights();
-        assert!(hl2[0].0);
+        assert_eq!(hl2[0].0, 1);
+        assert_eq!(hl2[1].0, 2);
+        assert_eq!(hl2[2].0, 0);
 
-        // 4. Click skips seat 1 -> StepByStep pauses before WinnerSpotlight!
+        // 4. Click skips seat 1 -> StepByStep pauses before WinnerSpotlight, keeping seat 1's highlight!
         assert!(seq.advance_on_click());
         assert!(seq.stage_banner().waiting_for_click);
+        assert_eq!(seq.board_highlights()[0].0, 1);
+        assert_eq!(seq.board_highlights()[1].0, 2);
+
         assert!(seq.advance_on_click());
         let spotlight = seq.winner_spotlight(&names);
         assert!(spotlight.visible);
         assert_eq!(spotlight.title, "Alice Wins!");
         assert_eq!(spotlight.hand_label, "Flush");
 
-        // 5. Click skips spotlight -> WaitPayoutPrompt (StepByStep).
+        // 5. Click skips spotlight -> WaitPayoutPrompt (StepByStep), holding winner highlight until click!
         assert!(seq.advance_on_click());
         assert!(seq.stage_banner().waiting_for_click);
+        assert_eq!(seq.board_highlights()[0].0, 1);
 
-        // 6. Click starts AwardPot(0) -> tick to finish.
+        // 6. Click starts AwardPot(0) -> highlight clears as chips fly -> tick to finish.
         assert!(seq.advance_on_click());
+        assert_eq!(seq.board_highlights()[0].0, 0);
         assert!(seq.tick(0.5));
         assert_eq!(seq.flying_chips(2).len(), 1);
         assert!(!seq.tick(AWARD_POT_SECS));

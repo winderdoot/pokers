@@ -1,4 +1,4 @@
-import { Slider } from "std-widgets.slint";
+import { Slider, ScrollView } from "std-widgets.slint";
 import { Theme, UiAudio, SeatData, CardData, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
 import { PlayingCard } from "playing_card.slint";
 import { PokerTableSurface } from "poker_table.slint";
@@ -110,6 +110,13 @@ export component ActiveTableView inherits Rectangle {
     in property <string> table-headline: "Texas Hold'em";
     in property <bool> can-next-hand: false;
     in property <string> next-hand-label: "Next Hand";
+    in property <bool> show-llm-thoughts: true;
+    in property <bool> llm-thinking-visible: false;
+    in property <string> llm-thinking-speaker: "";
+    in property <string> llm-thinking-model: "";
+    in property <string> llm-thinking-text: "";
+    in property <bool> llm-thinking-streaming: false;
+    in-out property <bool> llm-thinking-expanded: true;
 
     in-out property <bool> hole-revealed: false;
     in property <bool> actions-enabled: false;
@@ -258,9 +265,11 @@ export component ActiveTableView inherits Rectangle {
                             suit: card.suit;
                             suit-index: card.suit-index;
                             face-up: card.face-up;
-                            highlighted: card.highlighted;
+                            highlight-kind: card.highlight-kind;
                             highlight-color: Theme.rarity-color(card.highlight-tier);
-                            y: card.highlighted ? -10px : 0px;
+                            y: card.highlight-kind == 1 ? -10px
+                             : card.highlight-kind == 2 ? -5px
+                             : 0px;
                             opacity: card.dealt ? 1.0 : 0.0;
 
                             animate y { duration: 220ms; easing: ease-out; }
@@ -461,6 +470,97 @@ export component ActiveTableView inherits Rectangle {
             }
         }
 
+        // Bottom-Left: Interactive Live LLM Thinking Box (animates & updates in real time)
+        if root.show-llm-thoughts && root.llm-thinking-visible : Rectangle {
+            width: root.llm-thinking-expanded ? 316px : 210px;
+            height: root.llm-thinking-expanded ? max(84px, llm-box-content.preferred-height) : 36px;
+            x: 20px;
+            y: parent.height - self.height - 16px;
+            border-radius: 12px;
+            background: #121822ee;
+            border-width: 1.5px;
+            border-color: root.llm-thinking-streaming ? Theme.accent-amber : #f59e0b66;
+            drop-shadow-blur: root.llm-thinking-streaming ? 22px : 12px;
+            drop-shadow-color: root.llm-thinking-streaming ? #f59e0b55 : #00000099;
+            animate width { duration: 180ms; easing: ease-out; }
+            animate height { duration: 180ms; easing: ease-out; }
+            animate border-color { duration: 200ms; easing: ease-out; }
+
+            llm-box-content := VerticalLayout {
+                padding: 10px;
+                spacing: 6px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    spacing: 6px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            y: (parent.height - self.height) / 2;
+                            background: root.llm-thinking-streaming ? Theme.accent-amber : Theme.accent;
+                        }
+
+                        Text {
+                            text: root.llm-thinking-speaker + (root.llm-thinking-streaming ? " • Thinking..." : " • Thought");
+                            color: Theme.accent-amber;
+                            font-size: 11px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 18px;
+                        border-radius: 5px;
+                        background: llm-toggle-touch.has-hover ? Theme.surface-hover : #ffffff12;
+
+                        HorizontalLayout {
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            Text {
+                                text: root.llm-thinking-expanded ? "Hide" : "Show";
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        llm-toggle-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                UiAudio.button-clicked();
+                                root.llm-thinking-expanded = !root.llm-thinking-expanded;
+                            }
+                        }
+                    }
+                }
+
+                if root.llm-thinking-expanded : Text {
+                    text: root.llm-thinking-text != ""
+                        ? (root.llm-thinking-text + (root.llm-thinking-streaming ? " ▍" : ""))
+                        : "Analyzing pot odds and opponent ranges...";
+                    color: Theme.text-primary;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                if root.llm-thinking-expanded && root.llm-thinking-model != "" : Text {
+                    text: root.llm-thinking-model;
+                    color: Theme.text-muted;
+                    font-size: 9px;
+                    overflow: elide;
+                }
+            }
+        }
+
         // Bottom-Right: Compact Action Panel (Fold, Check/Call, Bet/Raise + slider & presets)
         action-panel := Rectangle {
             width: 310px;
@@ -641,8 +741,8 @@ export component ActiveTableView inherits Rectangle {
         }
 
         Rectangle {
-            width: 520px;
-            height: 440px;
+            width: 560px;
+            height: min(parent.height - 64px, 500px);
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: 14px;
@@ -655,40 +755,75 @@ export component ActiveTableView inherits Rectangle {
             TouchArea {}
 
             VerticalLayout {
-                padding: 20px;
+                padding: 18px;
                 spacing: 12px;
 
                 HorizontalLayout {
                     alignment: space-between;
-                    Text {
-                        text: "Hand Action Log";
-                        color: Theme.text-primary;
-                        font-size: 17px;
-                        font-weight: 700;
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: "Hand Action Log";
+                            color: Theme.text-primary;
+                            font-size: 17px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.hand-log.length + " entries • Scroll to inspect earlier streets";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
                     }
                     SmallToolbarButton {
                         label: "Close";
+                        y: (parent.height - self.height) / 2;
                         clicked => { root.log-modal-open = false; }
                     }
                 }
 
                 Rectangle {
                     vertical-stretch: 1;
-                    border-radius: 8px;
+                    border-radius: 10px;
                     background: Theme.bg-dark;
                     border-width: 1px;
                     border-color: Theme.border-subtle;
+                    clip: true;
 
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 5px;
-                        alignment: start;
+                    ScrollView {
+                        width: 100%;
+                        height: 100%;
+                        content-width: 500px;
 
-                        for entry in root.hand-log : Text {
-                            text: entry;
-                            color: Theme.text-secondary;
-                            font-size: 12px;
-                            wrap: word-wrap;
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 6px;
+                            alignment: start;
+
+                            if root.hand-log.length == 0 : Text {
+                                text: "No actions logged yet.";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                            }
+
+                            for entry[idx] in root.hand-log : Rectangle {
+                                border-radius: 6px;
+                                background: mod(idx, 2) == 0 ? #ffffff06 : transparent;
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    padding-top: 4px;
+                                    padding-bottom: 4px;
+
+                                    Text {
+                                        width: 472px;
+                                        text: entry;
+                                        color: Theme.text-secondary;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
                         }
                     }
                 }

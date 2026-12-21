@@ -47,6 +47,7 @@ export global Theme {
     out property <color> rarity-epic: #a855f7;       // Straight, Flush
     out property <color> rarity-legendary: #f97316;  // Full House, Four of a Kind
     out property <color> rarity-mythic: #facc15;     // Straight Flush, Royal Flush
+    out property <color> kicker-highlight: #38bdf8;  // Sky-cyan tiebreaker kicker highlight
 
     pure public function rarity-color(tier: int) -> color {
         if tier == 1 { return rarity-uncommon; }
@@ -58,11 +59,18 @@ export global Theme {
     }
 }
 
+export struct FreeModelItem {
+    id: string,
+    label: string,
+    tier: string,
+}
+
 export struct SeatData {
     id: int,
     name: string,
-    role: string,         // "empty", "human", "bot-tight", "bot-aggro", "bot-random", "bot-llm"
+    role: string,         // "empty", "human", "bot-tight", "bot-aggro", "bot-station", "bot-random", "bot-nit", "bot-trapper", "bot-shark", "bot-shover", "bot-tilt", "bot-llm"
     role-label: string,
+    role-description: string,
     assigned: bool,
     orbit-x: float,       // -1.0..1.0 unit-circle cosine around table center
     orbit-y: float,       // -1.0..1.0 unit-circle sine around table center
@@ -76,6 +84,8 @@ export struct SeatData {
     is-pot-eligible: bool,
     net-delta-label: string,
     net-delta-positive: bool,
+    llm-model: string,
+    llm-persona: string,
 }
 
 export struct PotData {
@@ -107,7 +117,7 @@ export struct CardData {
     suit-index: int,      // 0: spades, 1: hearts, 2: diamonds, 3: clubs
     face-up: bool,
     dealt: bool,
-    highlighted: bool,
+    highlight-kind: int,  // 0 = none, 1 = primary made hand, 2 = kicker tiebreaker
     highlight-tier: int,
 }
 

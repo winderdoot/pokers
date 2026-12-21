@@ -1,4 +1,4 @@
-import { Slider } from "std-widgets.slint";
+import { LineEdit, Slider } from "std-widgets.slint";
 import { Theme, UiAudio } from "theme.slint";
 
 component SegmentedOptionPill inherits Rectangle {
@@ -33,24 +33,40 @@ component SegmentedOptionPill inherits Rectangle {
     }
 }
 
-/// Compact options modal accessible from both the Launcher and Active Table.
+/// Compact options modal accessible from both the Launcher and Active Table (live mid-game).
 export component OptionsModal inherits Rectangle {
     in property <int> payout-pacing: 0; // 0 = Auto, 1 = Step-by-Step
     in property <int> shuffle-style: 0; // 0 = Riffle, 1 = Cut, 2 = Wash, 3 = Grand, 4 = Off
     in property <int> sound-volume: 75; // 0..=100 (0 = Muted)
+    in property <bool> show-llm-thoughts: true;
+    in-out property <string> env-file-path: ".env";
+    in-out property <string> api-key-name: "OPENROUTER_API_KEY";
+    in property <string> api-key-status: "";
+    in property <bool> api-key-ok: false;
+
+    in-out property <bool> api-dialog-open: false;
+
     callback select-payout-pacing(int);
     callback select-shuffle-style(int);
     callback select-sound-volume(int);
+    callback set-show-llm-thoughts(bool);
+    callback save-api-key-config(string, string);
     callback close();
 
     background: #00000088;
 
     TouchArea {
-        clicked => { root.close(); }
+        clicked => {
+            if root.api-dialog-open {
+                root.api-dialog-open = false;
+            } else {
+                root.close();
+            }
+        }
     }
 
     Rectangle {
-        width: 400px;
+        width: 440px;
         height: self.preferred-height;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
@@ -99,6 +115,7 @@ export component OptionsModal inherits Rectangle {
                         mouse-cursor: pointer;
                         clicked => {
                             UiAudio.button-clicked();
+                            root.api-dialog-open = false;
                             root.close();
                         }
                     }
@@ -247,6 +264,260 @@ export component OptionsModal inherits Rectangle {
                         : "Card, chip, showdown, and payout sound effects.";
                     color: Theme.text-muted;
                     font-size: 11px;
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            // LLM Bots & OpenRouter API Key Section
+            VerticalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: "LLM Bots (OpenRouter)";
+                    color: Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 700;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    SegmentedOptionPill {
+                        label: "Show Thoughts: On";
+                        selected: root.show-llm-thoughts;
+                        horizontal-stretch: 1;
+                        clicked => { root.set-show-llm-thoughts(true); }
+                    }
+                    SegmentedOptionPill {
+                        label: "Show Thoughts: Off";
+                        selected: !root.show-llm-thoughts;
+                        horizontal-stretch: 1;
+                        clicked => { root.set-show-llm-thoughts(false); }
+                    }
+                }
+
+                Text {
+                    text: root.show-llm-thoughts
+                        ? "Live thinking box and Hand Log reasoning active (toggleable mid-game)."
+                        : "LLM thoughts hidden from the table and Hand Log.";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                }
+
+                // API Key status row + Configure .env dialog trigger
+                Rectangle {
+                    height: 38px;
+                    border-radius: 8px;
+                    background: Theme.bg-dark;
+                    border-width: 1px;
+                    border-color: root.api-key-ok ? #22c55e55 : #f59e0b55;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        alignment: space-between;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 7px;
+                            alignment: start;
+
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                y: (parent.height - self.height) / 2;
+                                background: root.api-key-ok ? Theme.accent : Theme.accent-amber;
+                            }
+
+                            Text {
+                                text: root.api-key-status != "" ? root.api-key-status : "Checking API key...";
+                                color: root.api-key-ok ? Theme.text-secondary : Theme.accent-amber;
+                                font-size: 11px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+
+                        Rectangle {
+                            height: 26px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 6px;
+                            background: cfg-touch.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text {
+                                    text: "Configure .env";
+                                    color: Theme.text-primary;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            cfg-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    UiAudio.button-clicked();
+                                    root.api-dialog-open = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Nested Dialog: Configure local .env file path and API key variable name
+    if root.api-dialog-open : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        background: #00000099;
+
+        TouchArea {
+            clicked => { root.api-dialog-open = false; }
+        }
+
+        Rectangle {
+            width: 410px;
+            height: self.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 14px;
+            background: Theme.surface;
+            border-width: 1.5px;
+            border-color: Theme.accent-amber;
+            drop-shadow-blur: 32px;
+            drop-shadow-color: #000000ee;
+
+            TouchArea {}
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+
+                Text {
+                    text: "Configure API Key (.env)";
+                    color: Theme.text-primary;
+                    font-size: 15px;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "Point to a local untracked .env file and the variable name holding your OpenRouter API key. Read at runtime only.";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: ".env File Path";
+                        color: Theme.text-secondary;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+                    LineEdit {
+                        text <=> root.env-file-path;
+                        placeholder-text: ".env";
+                        height: 32px;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: "API Key Variable Name";
+                        color: Theme.text-secondary;
+                        font-size: 11px;
+                        font-weight: 600;
+                    }
+                    LineEdit {
+                        text <=> root.api-key-name;
+                        placeholder-text: "OPENROUTER_API_KEY";
+                        height: 32px;
+                    }
+                }
+
+                Text {
+                    text: "Status: " + root.api-key-status;
+                    color: root.api-key-ok ? Theme.accent : Theme.accent-amber;
+                    font-size: 11px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+
+                    Rectangle {
+                        height: 32px;
+                        border-radius: 7px;
+                        background: cancel-touch.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            Text {
+                                text: "Cancel";
+                                color: Theme.text-secondary;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        cancel-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                UiAudio.button-clicked();
+                                root.api-dialog-open = false;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 32px;
+                        border-radius: 7px;
+                        background: save-touch.has-hover ? Theme.accent-hover : Theme.accent;
+
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            Text {
+                                text: "Save & Reload";
+                                color: #052e16;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        save-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                UiAudio.button-clicked();
+                                root.save-api-key-config(root.env-file-path, root.api-key-name);
+                                root.api-dialog-open = false;
+                            }
+                        }
+                    }
                 }
             }
         }

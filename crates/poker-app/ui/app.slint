@@ -1,4 +1,4 @@
-import { Theme, UiAudio, SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
+import { Theme, UiAudio, SeatData, FreeModelItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
 import { LauncherView } from "launcher.slint";
 import { TableSetupView } from "table_setup.slint";
 import { ActiveTableView } from "active_table.slint";
@@ -6,7 +6,7 @@ import { DeckViewerView } from "deck_viewer.slint";
 import { AnimationViewerView } from "animation_viewer.slint";
 import { OptionsModal } from "options_modal.slint";
 
-export { UiAudio, SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData }
+export { UiAudio, SeatData, FreeModelItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData }
 
 export component AppWindow inherits Window {
     title: "Poker Table Simulator";
@@ -25,6 +25,8 @@ export component AppWindow inherits Window {
     in property <int> unassigned-count: 0;
     in-out property <int> selected-seat-index: -1;
     in-out property <string> edit-name: "";
+    in-out property <string> edit-llm-model: "openrouter/free";
+    in property <[FreeModelItem]> free-models;
 
     in property <[CardData]> community-cards;
     in property <[CardData]> deck-cards;
@@ -63,6 +65,16 @@ export component AppWindow inherits Window {
     in property <int> payout-pacing: 0;
     in property <int> shuffle-style: 0;
     in property <int> sound-volume: 75;
+    in property <bool> show-llm-thoughts: true;
+    in-out property <string> env-file-path: ".env";
+    in-out property <string> api-key-name: "OPENROUTER_API_KEY";
+    in property <string> api-key-status: "";
+    in property <bool> api-key-ok: false;
+    in property <bool> llm-thinking-visible: false;
+    in property <string> llm-thinking-speaker: "";
+    in property <string> llm-thinking-model: "";
+    in property <string> llm-thinking-text: "";
+    in property <bool> llm-thinking-streaming: false;
     in property <[string]> hand-log;
     in property <string> table-headline: "Texas Hold'em";
     in property <bool> can-next-hand: false;
@@ -83,6 +95,8 @@ export component AppWindow inherits Window {
     callback remove-seat(int);
     callback select-seat(int);
     callback assign-seat(int, string, string);
+    callback set-seat-llm-config(int, string, string);
+    callback refresh-free-models();
     callback start-table();
     callback next-hand();
     callback action-fold();
@@ -95,6 +109,8 @@ export component AppWindow inherits Window {
     callback set-payout-pacing(int);
     callback set-shuffle-style(int);
     callback set-sound-volume(int);
+    callback set-show-llm-thoughts(bool);
+    callback save-api-key-config(string, string);
     callback toggle-deck-card(int);
     callback set-all-deck-cards(bool);
     callback select-animation(int);
@@ -116,14 +132,20 @@ export component AppWindow inherits Window {
         seats: root.seats;
         can-start: root.can-start;
         unassigned-count: root.unassigned-count;
+        free-models: root.free-models;
+        api-key-ok: root.api-key-ok;
         selected-seat-index <=> root.selected-seat-index;
         edit-name <=> root.edit-name;
+        edit-llm-model <=> root.edit-llm-model;
 
         back-to-launcher => { root.current-screen = 0; }
         add-seat => { root.add-seat(); }
         remove-seat(idx) => { root.remove-seat(idx); }
         select-seat(idx) => { root.select-seat(idx); }
         assign-seat(idx, role, name) => { root.assign-seat(idx, role, name); }
+        set-seat-llm-config(idx, model, persona) => { root.set-seat-llm-config(idx, model, persona); }
+        refresh-free-models => { root.refresh-free-models(); }
+        open-options => { root.options-modal-open = true; }
         start-table => {
             root.start-table();
             root.current-screen = 2;
@@ -165,6 +187,12 @@ export component AppWindow inherits Window {
         table-headline: root.table-headline;
         can-next-hand: root.can-next-hand;
         next-hand-label: root.next-hand-label;
+        show-llm-thoughts: root.show-llm-thoughts;
+        llm-thinking-visible: root.llm-thinking-visible;
+        llm-thinking-speaker: root.llm-thinking-speaker;
+        llm-thinking-model: root.llm-thinking-model;
+        llm-thinking-text: root.llm-thinking-text;
+        llm-thinking-streaming: root.llm-thinking-streaming;
         hole-revealed <=> root.hole-revealed;
 
         actions-enabled: root.actions-enabled;
@@ -225,9 +253,16 @@ export component AppWindow inherits Window {
         payout-pacing: root.payout-pacing;
         shuffle-style: root.shuffle-style;
         sound-volume: root.sound-volume;
+        show-llm-thoughts: root.show-llm-thoughts;
+        env-file-path <=> root.env-file-path;
+        api-key-name <=> root.api-key-name;
+        api-key-status: root.api-key-status;
+        api-key-ok: root.api-key-ok;
         select-payout-pacing(mode) => { root.set-payout-pacing(mode); }
         select-shuffle-style(style) => { root.set-shuffle-style(style); }
         select-sound-volume(vol) => { root.set-sound-volume(vol); }
+        set-show-llm-thoughts(show) => { root.set-show-llm-thoughts(show); }
+        save-api-key-config(path, key-name) => { root.save-api-key-config(path, key-name); }
         close => { root.options-modal-open = false; }
     }
 }

@@ -4,14 +4,19 @@ pub mod showdown;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use poker_engine::{
-    BlindKind, BlindLevel, BlindSchedule, Bot, CallingStationBot, ForcedBets, GameEvent,
-    LegalActions, PlayerAction, RandomBot, SeatStatus, Street, Table, TableConfig, TablePhase,
-    TexasHoldem, TightAggressiveBot,
+use poker_bots::{
+    CallingStationBot, EquitySharkBot, LlmDecision, LlmPersona, ManiacBot, NitBot,
+    OpenRouterRequest, PushFoldBot, RandomBot, TightAggressiveBot, TiltBot, TrapperBot,
+    decide_with_openrouter, resolve_api_key,
 };
-use rand::SeedableRng;
+use poker_engine::{
+    BlindKind, BlindLevel, BlindSchedule, Bot, ForcedBets, GameEvent, LegalActions, PlayerAction,
+    PlayerView, SeatStatus, Street, Table, TableConfig, TablePhase, TexasHoldem,
+};
+use rand::{RngCore, SeedableRng};
 use rand::rngs::StdRng;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
@@ -62,11 +67,63 @@ fn default_blind_schedule() -> BlindSchedule {
 
 fn build_bot_for_role(role: SeatRole, name: &str) -> Option<Box<dyn Bot>> {
     match role {
-        SeatRole::Human | SeatRole::Empty => None,
+        SeatRole::Human | SeatRole::Empty | SeatRole::BotLlm => None,
         SeatRole::BotTight => Some(Box::new(TightAggressiveBot::new(name))),
-        SeatRole::BotAggro => Some(Box::new(TightAggressiveBot::new(name))),
+        SeatRole::BotManiac => Some(Box::new(ManiacBot::new(name))),
+        SeatRole::BotStation => Some(Box::new(CallingStationBot::new(name))),
         SeatRole::BotRandom => Some(Box::new(RandomBot::new(name))),
-        SeatRole::BotLlm => Some(Box::new(CallingStationBot::new(name))),
+        SeatRole::BotNit => Some(Box::new(NitBot::new(name))),
+        SeatRole::BotTrapper => Some(Box::new(TrapperBot::new(name))),
+        SeatRole::BotShark => Some(Box::new(EquitySharkBot::new(name))),
+        SeatRole::BotShover => Some(Box::new(PushFoldBot::new(name))),
+        SeatRole::BotTilt => Some(Box::new(TiltBot::new(name))),
+    }
+}
+
+#[derive(Debug, Clone)]
+struct LlmSeatConfig {
+    model_id: String,
+    persona: LlmPersona,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LlmThinkingState {
+    pub visible: bool,
+    pub speaker: String,
+    pub model: String,
+    pub target_text: String,
+    pub displayed_chars: usize,
+    pub streaming: bool,
+}
+
+impl LlmThinkingState {
+    pub fn displayed_text(&self) -> String {
+        if self.target_text.is_empty() {
+            return String::new();
+        }
+        self.target_text
+            .chars()
+            .take(self.displayed_chars)
+            .collect()
+    }
+
+    pub fn advance_typewriter(&mut self, chars_per_tick: usize) -> bool {
+        let total = self.target_text.chars().count();
+        if self.displayed_chars < total {
+            self.displayed_chars = (self.displayed_chars + chars_per_tick).min(total);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.visible = false;
+        self.speaker.clear();
+        self.model.clear();
+        self.target_text.clear();
+        self.displayed_chars = 0;
+        self.streaming = false;
     }
 }
 
@@ -74,6 +131,10 @@ fn build_bot_for_role(role: SeatRole, name: &str) -> Option<Box<dyn Bot>> {
 pub struct ActiveTableState {
     table: Option<Table<TexasHoldem>>,
     bots: Vec<Option<Box<dyn Bot>>>,
+    llm_seats: Vec<Option<LlmSeatConfig>>,
+    turn_generation: u64,
+    llm_in_flight_gen: Option<u64>,
+    llm_thinking: LlmThinkingState,
     rng: StdRng,
     options: Rc<RefCell<GameOptions>>,
     hand_log: Vec<String>,
@@ -98,6 +159,10 @@ impl ActiveTableState {
         Self {
             table: None,
             bots: Vec::new(),
+            llm_seats: Vec::new(),
+            turn_generation: 0,
+            llm_in_flight_gen: None,
+            llm_thinking: LlmThinkingState::default(),
             rng: StdRng::from_os_rng(),
             options,
             hand_log: Vec::new(),
@@ -123,6 +188,10 @@ impl ActiveTableState {
         Self {
             table: None,
             bots: Vec::new(),
+            llm_seats: Vec::new(),
+            turn_generation: 0,
+            llm_in_flight_gen: None,
+            llm_thinking: LlmThinkingState::default(),
             rng: StdRng::seed_from_u64(seed),
             options,
             hand_log: Vec::new(),
@@ -160,6 +229,20 @@ impl ActiveTableState {
             .iter()
             .map(|s| build_bot_for_role(s.role, &s.name))
             .collect();
+        let llm_seats: Vec<Option<LlmSeatConfig>> = roster
+            .seats()
+            .iter()
+            .map(|s| {
+                if s.role.is_llm() {
+                    Some(LlmSeatConfig {
+                        model_id: s.llm_model_id.clone(),
+                        persona: s.llm_persona,
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
 
         let config = TableConfig {
             variant: TexasHoldem::no_limit(),
@@ -174,8 +257,15 @@ impl ActiveTableState {
 
         self.seat_statuses = vec![String::new(); bots.len()];
         self.seat_net_outcomes = vec![None; bots.len()];
-        self.viewer_seat = bots.iter().position(Option::is_none);
+        self.viewer_seat = bots
+            .iter()
+            .zip(llm_seats.iter())
+            .position(|(b, l)| b.is_none() && l.is_none());
         self.bots = bots;
+        self.llm_seats = llm_seats;
+        self.turn_generation = self.turn_generation.wrapping_add(1);
+        self.llm_in_flight_gen = None;
+        self.llm_thinking.clear();
         self.table = Some(table);
         self.hand_log.clear();
         self.hand_log_version = self.hand_log_version.wrapping_add(1);
@@ -188,6 +278,9 @@ impl ActiveTableState {
         self.deal_intro.clear();
         self.board_reveal.clear();
         self.resolution.clear();
+        self.turn_generation = self.turn_generation.wrapping_add(1);
+        self.llm_in_flight_gen = None;
+        self.llm_thinking.clear();
 
         self.start_next_hand(roster);
     }
@@ -221,6 +314,9 @@ impl ActiveTableState {
         self.deal_intro.clear();
         self.board_reveal.clear();
         self.resolution.clear();
+        self.turn_generation = self.turn_generation.wrapping_add(1);
+        self.llm_in_flight_gen = None;
+        self.llm_thinking.clear();
 
         if let Ok(events) = table.start_hand(&mut self.rng) {
             self.ingest_events(&events);
@@ -355,7 +451,7 @@ impl ActiveTableState {
             .sample_duration(&mut self.rng)
     }
 
-    /// Returns `true` if the currently acting seat is controlled by a bot
+    /// Returns `true` if the currently acting seat is controlled by a synchronous built-in bot
     /// (and no deal/board reveal animation is currently in progress).
     pub fn is_bots_turn(&self) -> bool {
         if self.deal_intro.is_active() || self.board_reveal.is_active() {
@@ -365,6 +461,123 @@ impl ActiveTableState {
             return false;
         };
         self.bots.get(seat).is_some_and(Option::is_some)
+    }
+
+    /// Returns `true` if the currently acting seat is an OpenRouter LLM bot ready to dispatch.
+    pub fn is_llm_turn(&self) -> bool {
+        if self.deal_intro.is_active() || self.board_reveal.is_active() {
+            return false;
+        }
+        let Some(TablePhase::AwaitingAction(seat)) = self.phase() else {
+            return false;
+        };
+        self.llm_seats.get(seat).is_some_and(Option::is_some)
+    }
+
+    /// Prepares an asynchronous OpenRouter LLM request for the acting LLM seat,
+    /// returning `(generation, seat, view, request, seed)` if a new request should be spawned.
+    pub fn begin_llm_turn(
+        &mut self,
+        roster: &mut SeatRoster,
+    ) -> Option<(u64, usize, PlayerView, OpenRouterRequest, u64)> {
+        if !self.is_llm_turn() || self.llm_in_flight_gen == Some(self.turn_generation) {
+            return None;
+        }
+        let TablePhase::AwaitingAction(seat) = self.phase()? else {
+            return None;
+        };
+        let cfg = self.llm_seats.get(seat)?.as_ref()?.clone();
+        let table = self.table.as_ref()?;
+        let view = table.player_view(seat);
+        let speaker = table.seats()[seat].name.clone();
+        let env_config = self.options.borrow().env_config.clone();
+        let seed = self.rng.next_u64();
+
+        self.llm_in_flight_gen = Some(self.turn_generation);
+        self.llm_thinking = LlmThinkingState {
+            visible: true,
+            speaker,
+            model: cfg.model_id.clone(),
+            target_text: String::new(),
+            displayed_chars: 0,
+            streaming: true,
+        };
+        if let Some(slot) = self.seat_statuses.get_mut(seat) {
+            *slot = "Thinking...".to_string();
+        }
+        self.sync_roster(roster);
+
+        Some((
+            self.turn_generation,
+            seat,
+            view,
+            OpenRouterRequest {
+                model_id: cfg.model_id,
+                persona: cfg.persona,
+                env_config,
+                ..OpenRouterRequest::default()
+            },
+            seed,
+        ))
+    }
+
+    /// Updates the live streaming thought text if `generation` matches the active turn.
+    pub fn update_llm_thought(&mut self, generation: u64, text: String) -> bool {
+        if generation != self.turn_generation || self.llm_in_flight_gen != Some(generation) {
+            return false;
+        }
+        self.llm_thinking.target_text = text;
+        true
+    }
+
+    /// Advances the smooth typewriter animation in the thinking box.
+    pub fn tick_llm_thinking_animation(&mut self) -> bool {
+        self.llm_thinking.advance_typewriter(4)
+    }
+
+    pub fn llm_thinking(&self) -> &LlmThinkingState {
+        &self.llm_thinking
+    }
+
+    /// Completes an asynchronous OpenRouter LLM turn if `generation` still matches.
+    pub fn finish_llm_turn(
+        &mut self,
+        generation: u64,
+        seat: usize,
+        decision: LlmDecision,
+        roster: &mut SeatRoster,
+    ) -> bool {
+        if generation != self.turn_generation {
+            return false;
+        }
+        self.llm_in_flight_gen = None;
+        self.llm_thinking.streaming = false;
+        if !decision.thought.is_empty() {
+            self.llm_thinking.target_text = decision.thought.clone();
+            self.llm_thinking.displayed_chars = decision.thought.chars().count();
+        } else if let Some(ref note) = decision.fallback_note {
+            self.llm_thinking.target_text = note.clone();
+            self.llm_thinking.displayed_chars = note.chars().count();
+        }
+
+        let name = self.seat_name(seat);
+        if let Some(note) = decision.fallback_note {
+            self.push_log(format!("⚠ {name} fallback: {note}"));
+        } else if self.options.borrow().show_llm_thoughts && !decision.thought.is_empty() {
+            self.push_log(format!("💭 {name}: \"{}\"", decision.thought));
+        }
+
+        let Some(table) = self.table.as_mut() else {
+            return false;
+        };
+        if let Ok(events) = table.apply_action(seat, decision.action) {
+            self.turn_generation = self.turn_generation.wrapping_add(1);
+            self.ingest_events(&events);
+            self.refresh_viewer_seat();
+            self.sync_roster(roster);
+            return true;
+        }
+        false
     }
 
     /// Executes a single bot turn if a bot is currently up to act. Returns `true` if a step ran.
@@ -382,6 +595,7 @@ impl ActiveTableState {
         let view = table.player_view(seat);
         let action = bot.decide(&view, &mut self.rng);
         if let Ok(events) = table.apply_action(seat, action) {
+            self.turn_generation = self.turn_generation.wrapping_add(1);
             self.ingest_events(&events);
             self.refresh_viewer_seat();
             self.sync_roster(roster);
@@ -397,7 +611,9 @@ impl ActiveTableState {
         let Some(TablePhase::AwaitingAction(seat)) = self.phase() else {
             return false;
         };
-        if self.bots.get(seat).is_some_and(Option::is_some) {
+        if self.bots.get(seat).is_some_and(Option::is_some)
+            || self.llm_seats.get(seat).is_some_and(Option::is_some)
+        {
             return false;
         }
         let Some(table) = self.table.as_mut() else {
@@ -405,6 +621,7 @@ impl ActiveTableState {
         };
 
         if let Ok(events) = table.apply_action(seat, action) {
+            self.turn_generation = self.turn_generation.wrapping_add(1);
             self.ingest_events(&events);
             self.refresh_viewer_seat();
             self.sync_roster(roster);
@@ -450,7 +667,9 @@ impl ActiveTableState {
         let TablePhase::AwaitingAction(seat) = table.phase() else {
             return None;
         };
-        if self.bots.get(seat).is_some_and(Option::is_some) {
+        if self.bots.get(seat).is_some_and(Option::is_some)
+            || self.llm_seats.get(seat).is_some_and(Option::is_some)
+        {
             return None;
         }
         table.legal_actions(seat)
@@ -576,17 +795,17 @@ impl ActiveTableState {
             .unwrap_or_default();
         let visible_count = self.board_reveal.visible_board_count(board.len());
         let highlights = if self.board_reveal.is_active() {
-            [(false, 0); 5]
+            [(0, 0); 5]
         } else {
             self.resolution.board_highlights()
         };
 
         let mut cards = Vec::with_capacity(5);
-        for (i, &(hl, tier)) in highlights.iter().enumerate() {
+        for (i, &(hl_kind, tier)) in highlights.iter().enumerate() {
             if i < visible_count
                 && let Some(&card) = board.get(i)
             {
-                cards.push(card_to_slint_highlighted(card, true, true, hl, tier));
+                cards.push(card_to_slint_highlighted(card, true, true, hl_kind, tier));
             } else {
                 cards.push(empty_card_slot());
             }
@@ -653,27 +872,28 @@ impl ActiveTableState {
         (true, owner, left, right)
     }
 
+    fn is_human_seat(&self, seat: usize) -> bool {
+        self.bots.get(seat).is_some_and(Option::is_none)
+            && self.llm_seats.get(seat).is_some_and(Option::is_none)
+    }
+
     fn refresh_viewer_seat(&mut self) {
         let Some(table) = self.table.as_ref() else {
             return;
         };
         if let TablePhase::AwaitingAction(seat) = table.phase()
-            && self.bots.get(seat).is_some_and(Option::is_none)
+            && self.is_human_seat(seat)
         {
             self.viewer_seat = Some(seat);
             return;
         }
-        let current_valid = self.viewer_seat.is_some_and(|s| {
-            self.bots.get(s).is_some_and(Option::is_none) && table.seats()[s].stack > 0
-        });
+        let current_valid = self
+            .viewer_seat
+            .is_some_and(|s| self.is_human_seat(s) && table.seats()[s].stack > 0);
         if !current_valid {
-            self.viewer_seat = self
-                .bots
-                .iter()
-                .enumerate()
-                .find(|&(i, b)| b.is_none() && table.seats()[i].stack > 0)
-                .map(|(i, _)| i)
-                .or_else(|| self.bots.iter().position(Option::is_none));
+            self.viewer_seat = (0..self.bots.len())
+                .find(|&i| self.is_human_seat(i) && table.seats()[i].stack > 0)
+                .or_else(|| (0..self.bots.len()).find(|&i| self.is_human_seat(i)));
         }
     }
 
@@ -1083,6 +1303,13 @@ fn sync_active_table_to_ui(
     ui.set_hole_left(left);
     ui.set_hole_right(right);
 
+    let thinking = state.llm_thinking();
+    ui.set_llm_thinking_visible(thinking.visible);
+    ui.set_llm_thinking_speaker(SharedString::from(thinking.speaker.as_str()));
+    ui.set_llm_thinking_model(SharedString::from(thinking.model.as_str()));
+    ui.set_llm_thinking_text(SharedString::from(thinking.displayed_text()));
+    ui.set_llm_thinking_streaming(thinking.streaming);
+
     match state.phase() {
         Some(TablePhase::BetweenHands) => {
             ui.set_can_next_hand(true);
@@ -1197,7 +1424,27 @@ fn start_animation_timer_if_needed(
     );
 }
 
-/// Schedules (or stops) the single-shot bot turn timer based on whether a bot is up to act.
+enum LlmWorkerMsg {
+    Thought { generation: u64, text: String },
+    Done {
+        generation: u64,
+        seat: usize,
+        decision: LlmDecision,
+    },
+}
+
+const LLM_POLL_INTERVAL_MS: u64 = 40;
+
+fn sync_api_key_status_to_ui(ui: &AppWindow, options: &GameOptions) {
+    let (_, status) = resolve_api_key(&options.env_config);
+    ui.set_env_file_path(SharedString::from(options.env_config.env_file_path.as_str()));
+    ui.set_api_key_name(SharedString::from(options.env_config.key_name.as_str()));
+    ui.set_api_key_status(SharedString::from(status.label()));
+    ui.set_api_key_ok(status.is_available());
+}
+
+/// Schedules (or stops) the single-shot sync bot timer OR spawns an asynchronous OpenRouter LLM
+/// worker thread with live streaming thought updates.
 fn schedule_bot_timer_if_needed(
     bot_timer: &Rc<Timer>,
     animation_timer: &Rc<Timer>,
@@ -1207,6 +1454,120 @@ fn schedule_bot_timer_if_needed(
     state: &Rc<RefCell<ActiveTableState>>,
     sound: &Rc<SoundEngine>,
 ) {
+    // 1. Check if an OpenRouter LLM seat is up to act.
+    if state.borrow().is_llm_turn() {
+        let maybe_req = {
+            let mut roster_mut = roster.borrow_mut();
+            let mut state_mut = state.borrow_mut();
+            state_mut.begin_llm_turn(&mut roster_mut)
+        };
+        let Some((generation, seat, view, req, seed)) = maybe_req else {
+            return;
+        };
+        if let Some(ui) = ui_weak.upgrade() {
+            sync_active_table_to_ui(&ui, models, &roster.borrow(), &state.borrow());
+        }
+
+        let (tx, rx) = mpsc::channel::<LlmWorkerMsg>();
+        std::thread::spawn(move || {
+            let mut rng = StdRng::seed_from_u64(seed);
+            let tx_stream = tx.clone();
+            let decision = decide_with_openrouter(&view, &req, &mut rng, move |thought| {
+                let _ = tx_stream.send(LlmWorkerMsg::Thought {
+                    generation,
+                    text: thought.to_string(),
+                });
+            });
+            let _ = tx.send(LlmWorkerMsg::Done {
+                generation,
+                seat,
+                decision,
+            });
+        });
+
+        let bot_timer_clone = bot_timer.clone();
+        let animation_timer_clone = animation_timer.clone();
+        let ui_weak = ui_weak.clone();
+        let models = models.clone();
+        let roster = roster.clone();
+        let state = state.clone();
+        let sound = sound.clone();
+
+        bot_timer.start(
+            TimerMode::Repeated,
+            Duration::from_millis(LLM_POLL_INTERVAL_MS),
+            move || {
+                let mut completed: Option<(u64, usize, LlmDecision)> = None;
+                let mut thought_updated = false;
+                while let Ok(msg) = rx.try_recv() {
+                    match msg {
+                        LlmWorkerMsg::Thought { generation, text } => {
+                            if state.borrow_mut().update_llm_thought(generation, text) {
+                                thought_updated = true;
+                            }
+                        }
+                        LlmWorkerMsg::Done {
+                            generation,
+                            seat,
+                            decision,
+                        } => {
+                            completed = Some((generation, seat, decision));
+                            break;
+                        }
+                    }
+                }
+
+                if let Some((gen_id, seat_idx, decision)) = completed {
+                    bot_timer_clone.stop();
+                    let (applied, cues) = {
+                        let mut roster_mut = roster.borrow_mut();
+                        let mut state_mut = state.borrow_mut();
+                        let applied =
+                            state_mut.finish_llm_turn(gen_id, seat_idx, decision, &mut roster_mut);
+                        let cues = state_mut.drain_sounds();
+                        (applied, cues)
+                    };
+                    sound.play_all(cues);
+                    if applied && let Some(ui) = ui_weak.upgrade() {
+                        sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
+                    }
+                    start_animation_timer_if_needed(
+                        &animation_timer_clone,
+                        &bot_timer_clone,
+                        &ui_weak,
+                        &models,
+                        &roster,
+                        &state,
+                        &sound,
+                    );
+                    schedule_bot_timer_if_needed(
+                        &bot_timer_clone,
+                        &animation_timer_clone,
+                        &ui_weak,
+                        &models,
+                        &roster,
+                        &state,
+                        &sound,
+                    );
+                    return;
+                }
+
+                // Animate the thinking box smoothly (typewriter reveal of streamed text).
+                let animated = state.borrow_mut().tick_llm_thinking_animation();
+                if (thought_updated || animated)
+                    && let Some(ui) = ui_weak.upgrade()
+                {
+                    let thinking = state.borrow();
+                    ui.set_llm_thinking_text(SharedString::from(
+                        thinking.llm_thinking().displayed_text(),
+                    ));
+                }
+            },
+        );
+        return;
+    }
+
+    // 2. Otherwise handle synchronous built-in bots with randomized thinking delay.
     if !state.borrow().is_bots_turn() {
         bot_timer.stop();
         return;
@@ -1288,9 +1649,14 @@ impl ActiveTableController {
 
     pub fn bind(self, ui: &AppWindow) {
         self.ui_models.bind_to_ui(ui);
-        ui.set_payout_pacing(self.options.borrow().payout_pacing.as_i32());
-        ui.set_shuffle_style(self.options.borrow().shuffle_style.as_i32());
-        ui.set_sound_volume(self.options.borrow().sound_volume.as_i32());
+        {
+            let opts = self.options.borrow();
+            ui.set_payout_pacing(opts.payout_pacing.as_i32());
+            ui.set_shuffle_style(opts.shuffle_style.as_i32());
+            ui.set_sound_volume(opts.sound_volume.as_i32());
+            ui.set_show_llm_thoughts(opts.show_llm_thoughts);
+            sync_api_key_status_to_ui(ui, &opts);
+        }
         sync_active_table_to_ui(
             ui,
             &self.ui_models,
@@ -1359,6 +1725,44 @@ impl ActiveTableController {
                 sound.set_volume(vol.volume());
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_sound_volume(vol.as_i32());
+                }
+            });
+        }
+
+        // Options: Toggle Show LLM Thoughts (updates live mid-game!)
+        {
+            let ui_weak = ui.as_weak();
+            let options = self.options.clone();
+            ui.on_set_show_llm_thoughts(move |show| {
+                options.borrow_mut().show_llm_thoughts = show;
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_show_llm_thoughts(show);
+                }
+            });
+        }
+
+        // Options: Save & Reload local .env file path and API key variable name
+        {
+            let ui_weak = ui.as_weak();
+            let options = self.options.clone();
+            ui.on_save_api_key_config(move |env_path, key_name| {
+                {
+                    let mut opts = options.borrow_mut();
+                    let p = env_path.trim();
+                    let k = key_name.trim();
+                    opts.env_config.env_file_path = if p.is_empty() {
+                        poker_bots::DEFAULT_ENV_FILE_PATH.to_string()
+                    } else {
+                        p.to_string()
+                    };
+                    opts.env_config.key_name = if k.is_empty() {
+                        poker_bots::DEFAULT_API_KEY_NAME.to_string()
+                    } else {
+                        k.to_string()
+                    };
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    sync_api_key_status_to_ui(&ui, &options.borrow());
                 }
             });
         }

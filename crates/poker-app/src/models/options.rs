@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use poker_bots::EnvKeyConfig;
 use rand::Rng;
 
 /// Controls how showdown and pot distribution steps advance.
@@ -137,12 +138,27 @@ impl Default for SoundVolume {
 }
 
 /// Shared user preferences editable from both the Launcher and Active Table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameOptions {
     pub payout_pacing: PayoutPacing,
     pub shuffle_style: ShuffleStyle,
     pub sound_volume: SoundVolume,
     pub bot_think_delay: BotThinkDelay,
+    pub show_llm_thoughts: bool,
+    pub env_config: EnvKeyConfig,
+}
+
+impl Default for GameOptions {
+    fn default() -> Self {
+        Self {
+            payout_pacing: PayoutPacing::default(),
+            shuffle_style: ShuffleStyle::default(),
+            sound_volume: SoundVolume::default(),
+            bot_think_delay: BotThinkDelay::default(),
+            show_llm_thoughts: true,
+            env_config: EnvKeyConfig::default(),
+        }
+    }
 }
 
 #[cfg(test)]
