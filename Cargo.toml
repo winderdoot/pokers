@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/poker-engine",
+    "crates/poker-bots",
     "crates/poker-app",
 ]
 resolver = "2"

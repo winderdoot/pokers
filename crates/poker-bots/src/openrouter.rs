@@ -1,0 +1,229 @@
+//! OpenRouter chat-completions client with SSE streaming for live LLM thoughts
+//! and automatic fallback to [`TightAggressiveBot`] on errors or rate limits.
+
+use std::io::{BufRead, BufReader};
+use std::time::Duration;
+
+use poker_engine::{Bot, PlayerAction, PlayerView};
+use rand::RngCore;
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::basic::TightAggressiveBot;
+use crate::catalog::OPENROUTER_FREE_ROUTER;
+use crate::env_config::{EnvKeyConfig, resolve_api_key};
+use crate::parser::{LlmDecision, extract_streaming_thought, parse_llm_response};
+use crate::prompt::{LlmPersona, build_poker_prompt};
+
+const CHAT_COMPLETIONS_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
+
+/// Request configuration for a single OpenRouter LLM poker decision.
+#[derive(Debug, Clone)]
+pub struct OpenRouterRequest {
+    pub model_id: String,
+    pub persona: LlmPersona,
+    pub env_config: EnvKeyConfig,
+    pub timeout: Duration,
+}
+
+impl Default for OpenRouterRequest {
+    fn default() -> Self {
+        Self {
+            model_id: OPENROUTER_FREE_ROUTER.to_string(),
+            persona: LlmPersona::Balanced,
+            env_config: EnvKeyConfig::default(),
+            timeout: Duration::from_secs(18),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct StreamChunk {
+    #[serde(default)]
+    choices: Vec<StreamChoice>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StreamChoice {
+    #[serde(default)]
+    delta: Option<StreamDelta>,
+    #[serde(default)]
+    message: Option<StreamDelta>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StreamDelta {
+    #[serde(default)]
+    content: Option<String>,
+}
+
+/// Calls OpenRouter for a poker decision, streaming partial `"thought"` updates to `on_thought`
+/// as SSE tokens arrive. Always returns a guaranteed-legal [`LlmDecision`] (falling back to
+/// [`TightAggressiveBot`] if the API key is missing, rate-limited, or unparseable).
+pub fn decide_with_openrouter<F>(
+    view: &PlayerView,
+    req: &OpenRouterRequest,
+    rng: &mut dyn RngCore,
+    mut on_thought: F,
+) -> LlmDecision
+where
+    F: FnMut(&str),
+{
+    let Some(legal) = view.legal_actions else {
+        return LlmDecision {
+            action: PlayerAction::Check,
+            thought: String::new(),
+            used_fallback: false,
+            fallback_note: None,
+        };
+    };
+
+    let (maybe_key, status) = resolve_api_key(&req.env_config);
+    let Some(api_key) = maybe_key else {
+        return fallback_decision(
+            view,
+            rng,
+            format!("OpenRouter key unavailable ({})", status.label()),
+        );
+    };
+
+    let model = if req.model_id.trim().is_empty() {
+        OPENROUTER_FREE_ROUTER
+    } else {
+        req.model_id.trim()
+    };
+
+    let (system_prompt, user_prompt) = build_poker_prompt(view, req.persona);
+    let payload = json!({
+        "model": model,
+        "stream": true,
+        "max_tokens": 220,
+        "temperature": req.persona.temperature(),
+        "messages": [
+            { "role": "system", "content": system_prompt },
+            { "role": "user", "content": user_prompt }
+        ]
+    });
+
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(req.timeout))
+        .http_status_as_error(false)
+        .build()
+        .into();
+
+    let response = match agent
+        .post(CHAT_COMPLETIONS_URL)
+        .header("Authorization", &format!("Bearer {api_key}"))
+        .header("Content-Type", "application/json")
+        .header("X-Title", "Pokers Simulator")
+        .send_json(&payload)
+    {
+        Ok(resp) => resp,
+        Err(e) => {
+            return fallback_decision(view, rng, format!("OpenRouter request failed: {e}"));
+        }
+    };
+
+    let status_code = response.status().as_u16();
+    if status_code == 429 {
+        return fallback_decision(
+            view,
+            rng,
+            "OpenRouter rate limit (HTTP 429) — using local fallback".to_string(),
+        );
+    }
+    if status_code >= 400 {
+        let err_text = response
+            .into_body()
+            .read_to_string()
+            .unwrap_or_default();
+        let brief: String = err_text.chars().take(120).collect();
+        return fallback_decision(
+            view,
+            rng,
+            format!("OpenRouter HTTP {status_code}: {brief}"),
+        );
+    }
+
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let full_text = if content_type.contains("text/event-stream") {
+        let reader = BufReader::new(response.into_body().into_reader());
+        let mut accumulated = String::new();
+        let mut last_emitted = String::new();
+
+        for line in reader.lines().map_while(Result::ok) {
+            let trimmed = line.trim();
+            let Some(data) = trimmed.strip_prefix("data:") else {
+                continue;
+            };
+            let data = data.trim();
+            if data == "[DONE]" {
+                break;
+            }
+            if let Ok(chunk) = serde_json::from_str::<StreamChunk>(data) {
+                for choice in chunk.choices {
+                    if let Some(delta) = choice.delta.and_then(|d| d.content) {
+                        accumulated.push_str(&delta);
+                    } else if let Some(msg) = choice.message.and_then(|d| d.content) {
+                        accumulated.push_str(&msg);
+                    }
+                }
+                if let Some(thought) = extract_streaming_thought(&accumulated)
+                    && thought != last_emitted
+                {
+                    last_emitted.clone_from(&thought);
+                    on_thought(&thought);
+                }
+            }
+        }
+        accumulated
+    } else {
+        // Non-streaming JSON response fallback (some providers ignore `stream: true`).
+        let body = response
+            .into_body()
+            .read_to_string()
+            .unwrap_or_default();
+        serde_json::from_str::<StreamChunk>(&body)
+            .ok()
+            .and_then(|c| c.choices.into_iter().next())
+            .and_then(|ch| ch.message.or(ch.delta))
+            .and_then(|d| d.content)
+            .unwrap_or(body)
+    };
+
+    match parse_llm_response(&full_text, legal) {
+        Ok((action, thought)) => {
+            if !thought.is_empty() {
+                on_thought(&thought);
+            }
+            LlmDecision {
+                action,
+                thought,
+                used_fallback: false,
+                fallback_note: None,
+            }
+        }
+        Err(parse_err) => fallback_decision(
+            view,
+            rng,
+            format!("OpenRouter output parse error ({parse_err})"),
+        ),
+    }
+}
+
+fn fallback_decision(view: &PlayerView, rng: &mut dyn RngCore, reason: String) -> LlmDecision {
+    let mut fallback = TightAggressiveBot::new("Fallback");
+    let action = fallback.decide(view, rng);
+    LlmDecision {
+        action,
+        thought: String::new(),
+        used_fallback: true,
+        fallback_note: Some(reason),
+    }
+}
