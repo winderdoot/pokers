@@ -1,10 +1,11 @@
 import { Slider } from "std-widgets.slint";
-import { Theme, SeatData, CardData, PotData, FlyingChipData, ShowdownHandData } from "theme.slint";
+import { Theme, SeatData, CardData, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData } from "theme.slint";
 import { PlayingCard } from "playing_card.slint";
 import { PokerTableSurface } from "poker_table.slint";
 import { TableSeatBadge } from "seat_badge.slint";
 import { PotStrip, PotInspectorCard, PayoutSummaryBanner } from "pot_display.slint";
 import { StagePromptBanner, ShowdownHandCluster, WinnerSpotlightBanner, FlyingChipPacket } from "showdown_overlay.slint";
+import { TableChipMarker, TableDeckStack, DealingCardSprite } from "table_props.slint";
 
 component SmallToolbarButton inherits Rectangle {
     in property <string> label;
@@ -88,6 +89,10 @@ export component ActiveTableView inherits Rectangle {
     in property <int> payout-banner-kind: 0;
     in property <[FlyingChipData]> flying-chips;
     in property <[ShowdownHandData]> showdown-hands;
+    in property <[TableMarkerData]> table-markers;
+    in property <DeckPoseData> deck-pose;
+    in property <[DealingCardData]> dealing-cards;
+    in property <bool> deal-intro-active: false;
     in property <string> stage-title: "";
     in property <string> stage-prompt: "";
     in property <bool> stage-clickable: false;
@@ -121,6 +126,7 @@ export component ActiveTableView inherits Rectangle {
     callback action-bet-or-raise(int);
     callback select-pot(int);
     callback advance-stage();
+    callback speed-up-deal();
     callback open-options();
 
     background: Theme.bg-dark;
@@ -192,14 +198,20 @@ export component ActiveTableView inherits Rectangle {
         height: parent.height - top-bar.height;
         background: transparent;
 
-        // Full-table click-to-advance backdrop during showdown / payout stages
-        if root.stage-clickable : TouchArea {
+        // Full-table click backdrop during showdown/payout stages OR deal intro speed-up
+        if root.stage-clickable || root.deal-intro-active : TouchArea {
             x: 0px;
             y: 0px;
             width: parent.width;
             height: parent.height;
             mouse-cursor: pointer;
-            clicked => { root.advance-stage(); }
+            clicked => {
+                if root.deal-intro-active {
+                    root.speed-up-deal();
+                } else {
+                    root.advance-stage();
+                }
+            }
         }
 
         // Oval emerald felt poker table (shifted slightly up to leave generous space for bottom hand & action panel)
@@ -296,6 +308,42 @@ export component ActiveTableView inherits Rectangle {
             seat: seat;
             x: table-area.table-cx + seat.orbit-x * table-area.orbit-rx - self.width / 2;
             y: table-area.table-cy + seat.orbit-y * table-area.orbit-ry - self.height / 2;
+        }
+
+        // Tactile D / SB / BB casino chips on the inner felt edge next to the right players
+        for marker in root.table-markers : TableChipMarker {
+            marker: marker;
+            table-cx: table-area.table-cx;
+            table-cy: table-area.table-cy;
+            marker-rx: table-rail.width / 2 - 28px;
+            marker-ry: table-rail.height / 2 - 22px;
+        }
+
+        // Stacked deck (shuffles at dealer, then parks left of community cards)
+        TableDeckStack {
+            pose: root.deck-pose;
+            table-cx: table-area.table-cx;
+            table-cy: table-area.table-cy;
+            half-w: table-rail.width / 2;
+            half-h: table-rail.height / 2;
+        }
+
+        // Animated dealing / pick-up cards rotating toward each player
+        for card in root.dealing-cards : DealingCardSprite {
+            card: card;
+            table-cx: table-area.table-cx;
+            table-cy: table-area.table-cy;
+            half-w: table-rail.width / 2;
+            half-h: table-rail.height / 2;
+        }
+
+        // Subtle speed-up cue during round-start shuffle & deal
+        if root.deal-intro-active && root.stage-title == "" : StagePromptBanner {
+            x: (parent.width - self.width) / 2;
+            y: 12px;
+            title: "Dealing Hand";
+            prompt: "Click anywhere to speed up";
+            waiting-for-click: false;
         }
 
         // Enlarged showdown hands sliding onto the felt inside the open emerald pockets

@@ -1,0 +1,160 @@
+import { Theme, TableMarkerData, DeckPoseData, DealingCardData } from "theme.slint";
+
+component CardBackGraphic inherits Rectangle {
+    in property <angle> card-rotation: 0deg;
+
+    border-radius: 5px;
+    background: #f8fafc;
+    drop-shadow-blur: 8px;
+    drop-shadow-color: #00000077;
+    drop-shadow-offset-y: 2px;
+    transform-rotation: card-rotation;
+
+    Rectangle {
+        x: 2.5px;
+        y: 2.5px;
+        width: parent.width - 5px;
+        height: parent.height - 5px;
+        border-radius: 3px;
+        background: @linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%);
+        border-width: 1px;
+        border-color: #22c55e88;
+
+        Text {
+            text: "♦";
+            color: #22c55e66;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: 100%;
+            height: 100%;
+        }
+    }
+}
+
+/// Tactile casino chip placed on the inner felt for Dealer (D), Small Blind (SB), or Big Blind (BB).
+export component TableChipMarker inherits Rectangle {
+    in property <TableMarkerData> marker;
+    in property <length> table-cx;
+    in property <length> table-cy;
+    in property <length> marker-rx;
+    in property <length> marker-ry;
+
+    property <length> tan-x: -marker.orbit-y * marker.tangent-offset-px * 1px;
+    property <length> tan-y: marker.orbit-x * marker.tangent-offset-px * 1px;
+
+    width: 26px;
+    height: 26px;
+    x: root.table-cx + marker.orbit-x * root.marker-rx + root.tan-x - self.width / 2;
+    y: root.table-cy + marker.orbit-y * root.marker-ry + root.tan-y - self.height / 2;
+    border-radius: 13px;
+    background: marker.kind == 0 ? #f3ede2
+              : marker.kind == 1 ? #1d4ed8
+              : #d97706;
+    border-width: 2px;
+    border-color: marker.kind == 0 ? Theme.brass
+                : marker.kind == 1 ? #93c5fd
+                : #fde68a;
+    drop-shadow-blur: 8px;
+    drop-shadow-color: #00000088;
+    drop-shadow-offset-y: 2px;
+
+    // Subtle inner casino chip ring
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: parent.width - 6px;
+        height: parent.height - 6px;
+        border-radius: 10px;
+        background: transparent;
+        border-width: 1px;
+        border-color: marker.kind == 0 ? #b08d4744 : #ffffff44;
+
+        Text {
+            text: marker.label;
+            font-family: marker.kind == 0 ? "Georgia" : "";
+            color: marker.kind == 0 ? #0f172a : #ffffff;
+            font-size: marker.kind == 0 ? 11px : 9px;
+            font-weight: 800;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: 100%;
+            height: 100%;
+        }
+    }
+}
+
+/// Stacked card deck on the felt (supports riffle & cut shuffle animations at the dealer's side).
+export component TableDeckStack inherits Rectangle {
+    in property <DeckPoseData> pose;
+    in property <length> table-cx;
+    in property <length> table-cy;
+    in property <length> half-w;
+    in property <length> half-h;
+
+    property <length> split-dx: pose.shuffle-style == 1
+        ? pose.shuffle-split * 24px
+        : pose.shuffle-split * 20px;
+    property <length> split-dy: pose.shuffle-style == 1
+        ? pose.shuffle-split * 10px
+        : 0px;
+    property <angle> split-rot: pose.shuffle-style == 1
+        ? pose.shuffle-split * 8deg
+        : pose.shuffle-split * 11deg;
+
+    width: 46px;
+    height: 64px;
+    x: root.table-cx + pose.x-norm * root.half-w - self.width / 2;
+    y: root.table-cy + pose.y-norm * root.half-h - self.height / 2;
+    background: transparent;
+    visible: pose.visible;
+
+    // Base stack depth shadow layers
+    CardBackGraphic {
+        x: -root.split-dx;
+        y: 4px + root.split-dy;
+        width: parent.width;
+        height: parent.height;
+        card-rotation: -root.split-rot;
+    }
+
+    CardBackGraphic {
+        x: -root.split-dx * 0.4;
+        y: 2px + root.split-dy * 0.4;
+        width: parent.width;
+        height: parent.height;
+        card-rotation: -root.split-rot * 0.4;
+    }
+
+    // Upper half (splits right during Riffle or slides diagonally during Cut)
+    CardBackGraphic {
+        x: root.split-dx;
+        y: -root.split-dy;
+        width: parent.width;
+        height: parent.height;
+        card-rotation: root.split-rot;
+    }
+}
+
+/// Single animated face-down card gliding and rotating toward its recipient during the deal.
+export component DealingCardSprite inherits Rectangle {
+    in property <DealingCardData> card;
+    in property <length> table-cx;
+    in property <length> table-cy;
+    in property <length> half-w;
+    in property <length> half-h;
+
+    width: 38px;
+    height: 54px;
+    x: root.table-cx + card.x-norm * root.half-w - self.width / 2;
+    y: root.table-cy + card.y-norm * root.half-h - self.height / 2;
+    background: transparent;
+    opacity: card.opacity;
+    transform-scale: card.scale;
+
+    CardBackGraphic {
+        width: parent.width;
+        height: parent.height;
+        card-rotation: card.rotation-deg * 1deg;
+    }
+}

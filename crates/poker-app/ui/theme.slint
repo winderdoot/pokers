@@ -138,3 +138,27 @@ export struct AnimationItem {
     name: string,
     description: string,
 }
+
+export struct TableMarkerData {
+    label: string,          // "D", "SB", "BB"
+    kind: int,              // 0 = Dealer, 1 = Small Blind, 2 = Big Blind
+    orbit-x: float,
+    orbit-y: float,
+    tangent-offset-px: float,
+}
+
+export struct DeckPoseData {
+    visible: bool,
+    x-norm: float,          // -1.0..1.0 relative to table-rail half-width
+    y-norm: float,          // -1.0..1.0 relative to table-rail half-height
+    shuffle-split: float,   // 0.0..1.0 half-deck split/cut amount
+    shuffle-style: int,     // 0 = Riffle, 1 = Cut
+}
+
+export struct DealingCardData {
+    x-norm: float,          // -1.0..1.0 relative to table-rail half-width
+    y-norm: float,          // -1.0..1.0 relative to table-rail half-height
+    rotation-deg: float,
+    scale: float,
+    opacity: float,
+}

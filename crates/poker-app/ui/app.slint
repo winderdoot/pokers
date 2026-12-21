@@ -1,4 +1,4 @@
-import { Theme, SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData } from "theme.slint";
+import { Theme, SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData } from "theme.slint";
 import { LauncherView } from "launcher.slint";
 import { TableSetupView } from "table_setup.slint";
 import { ActiveTableView } from "active_table.slint";
@@ -6,14 +6,14 @@ import { DeckViewerView } from "deck_viewer.slint";
 import { AnimationViewerView } from "animation_viewer.slint";
 import { OptionsModal } from "options_modal.slint";
 
-export { SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData }
+export { SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData }
 
 export component AppWindow inherits Window {
     title: "Poker Table Simulator";
     preferred-width: 1280px;
-    preferred-height: 800px;
+    preferred-height: 920px;
     min-width: 960px;
-    min-height: 640px;
+    min-height: 720px;
     background: Theme.bg-dark;
 
     // 0 = Launcher, 1 = Interactive Table Setup, 2 = Active Table, 3 = Deck Viewer, 4 = Animation Viewer
@@ -43,6 +43,10 @@ export component AppWindow inherits Window {
     in property <int> payout-banner-kind: 0;
     in property <[FlyingChipData]> flying-chips;
     in property <[ShowdownHandData]> showdown-hands;
+    in property <[TableMarkerData]> table-markers;
+    in property <DeckPoseData> deck-pose;
+    in property <[DealingCardData]> dealing-cards;
+    in property <bool> deal-intro-active: false;
     in property <string> stage-title: "";
     in property <string> stage-prompt: "";
     in property <bool> stage-clickable: false;
@@ -54,6 +58,7 @@ export component AppWindow inherits Window {
     in property <float> spotlight-pulse: 0.0;
     in-out property <bool> options-modal-open: false;
     in property <int> payout-pacing: 0;
+    in property <int> shuffle-style: 0;
     in property <[string]> hand-log;
     in property <string> table-headline: "Texas Hold'em";
     in property <bool> can-next-hand: false;
@@ -81,7 +86,9 @@ export component AppWindow inherits Window {
     callback action-bet-or-raise(int);
     callback select-pot(int);
     callback advance-stage();
+    callback speed-up-deal();
     callback set-payout-pacing(int);
+    callback set-shuffle-style(int);
     callback toggle-deck-card(int);
     callback set-all-deck-cards(bool);
     callback select-animation(int);
@@ -133,6 +140,10 @@ export component AppWindow inherits Window {
         payout-banner-kind: root.payout-banner-kind;
         flying-chips: root.flying-chips;
         showdown-hands: root.showdown-hands;
+        table-markers: root.table-markers;
+        deck-pose: root.deck-pose;
+        dealing-cards: root.dealing-cards;
+        deal-intro-active: root.deal-intro-active;
         stage-title: root.stage-title;
         stage-prompt: root.stage-prompt;
         stage-clickable: root.stage-clickable;
@@ -165,6 +176,7 @@ export component AppWindow inherits Window {
         action-bet-or-raise(amount) => { root.action-bet-or-raise(amount); }
         select-pot(idx) => { root.select-pot(idx); }
         advance-stage => { root.advance-stage(); }
+        speed-up-deal => { root.speed-up-deal(); }
         open-options => { root.options-modal-open = true; }
     }
 
@@ -202,7 +214,9 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
         payout-pacing: root.payout-pacing;
+        shuffle-style: root.shuffle-style;
         select-payout-pacing(mode) => { root.set-payout-pacing(mode); }
+        select-shuffle-style(style) => { root.set-shuffle-style(style); }
         close => { root.options-modal-open = false; }
     }
 }
