@@ -20,6 +20,9 @@ export component PlayingCard inherits Rectangle {
     height: 118px;
     background: transparent;
 
+    // Proportional scale factor relative to the default 84x118 card dimensions
+    property <float> size-factor: root.width / 84px;
+
     // Smooth 0.0 (back) -> 1.0 (face) flip parameter
     property <float> flip-t: face-up ? 1.0 : 0.0;
     animate flip-t { duration: 280ms; easing: ease-in-out; }
@@ -42,13 +45,13 @@ export component PlayingCard inherits Rectangle {
     card-body := Rectangle {
         width: parent.width;
         height: parent.height;
-        border-radius: 8px;
+        border-radius: 8px * root.size-factor;
         background: show-face ? #ffffff : #1e293b;
-        border-width: root.highlighted ? 2.5px : 0px;
+        border-width: root.highlighted ? max(1.5px, 2.5px * root.size-factor) : 0px;
         border-color: root.highlighted ? root.highlight-color : transparent;
         drop-shadow-blur: root.highlighted ? 18px : root.shadow-blur;
         drop-shadow-color: root.highlighted ? root.highlight-color : root.shadow-color;
-        drop-shadow-offset-y: 4px;
+        drop-shadow-offset-y: 4px * root.size-factor;
         clip: true;
 
         transform-scale-x: max(0.02, flip-scale-x);
@@ -61,29 +64,29 @@ export component PlayingCard inherits Rectangle {
 
             // Top-left corner index (rank over suit)
             Rectangle {
-                x: 4px;
-                y: 4px;
-                width: 24px;
-                height: 34px;
+                x: 4px * root.size-factor;
+                y: 4px * root.size-factor;
+                width: 24px * root.size-factor;
+                height: 34px * root.size-factor;
                 background: transparent;
 
                 VerticalLayout {
-                    spacing: -3px;
+                    spacing: -3px * root.size-factor;
                     alignment: start;
 
                     Text {
                         text: root.rank;
                         font-family: "Georgia";
                         color: root.suit-color;
-                        font-size: root.rank == "10" ? 14px : 16px;
+                        font-size: (root.rank == "10" ? 14px : 16px) * root.size-factor;
                         font-weight: 700;
-                        letter-spacing: root.rank == "10" ? -1px : 0px;
+                        letter-spacing: (root.rank == "10" ? -1px : 0px) * root.size-factor;
                         horizontal-alignment: center;
                     }
                     Text {
                         text: root.suit;
                         color: root.suit-color;
-                        font-size: 13px;
+                        font-size: 13px * root.size-factor;
                         horizontal-alignment: center;
                     }
                 }
@@ -93,7 +96,7 @@ export component PlayingCard inherits Rectangle {
             Text {
                 text: root.suit;
                 color: root.suit-color;
-                font-size: 42px;
+                font-size: 42px * root.size-factor;
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 x: 0px;
@@ -104,30 +107,30 @@ export component PlayingCard inherits Rectangle {
 
             // Bottom-right corner index (upside-down rank over suit)
             Rectangle {
-                x: parent.width - 28px;
-                y: parent.height - 38px;
-                width: 24px;
-                height: 34px;
+                x: parent.width - 28px * root.size-factor;
+                y: parent.height - 38px * root.size-factor;
+                width: 24px * root.size-factor;
+                height: 34px * root.size-factor;
                 background: transparent;
                 transform-rotation: 180deg;
 
                 VerticalLayout {
-                    spacing: -3px;
+                    spacing: -3px * root.size-factor;
                     alignment: start;
 
                     Text {
                         text: root.rank;
                         font-family: "Georgia";
                         color: root.suit-color;
-                        font-size: root.rank == "10" ? 14px : 16px;
+                        font-size: (root.rank == "10" ? 14px : 16px) * root.size-factor;
                         font-weight: 700;
-                        letter-spacing: root.rank == "10" ? -1px : 0px;
+                        letter-spacing: (root.rank == "10" ? -1px : 0px) * root.size-factor;
                         horizontal-alignment: center;
                     }
                     Text {
                         text: root.suit;
                         color: root.suit-color;
-                        font-size: 13px;
+                        font-size: 13px * root.size-factor;
                         horizontal-alignment: center;
                     }
                 }
@@ -142,22 +145,22 @@ export component PlayingCard inherits Rectangle {
 
             // Inner patterned dark navy frame
             Rectangle {
-                x: 4px;
-                y: 4px;
-                width: parent.width - 8px;
-                height: parent.height - 8px;
-                border-radius: 5px;
+                x: 4px * root.size-factor;
+                y: 4px * root.size-factor;
+                width: parent.width - 8px * root.size-factor;
+                height: parent.height - 8px * root.size-factor;
+                border-radius: 5px * root.size-factor;
                 background: @linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%);
-                border-width: 1.5px;
+                border-width: max(1px, 1.5px * root.size-factor);
                 border-color: #22c55e88;
 
                 // Inner decorative border
                 Rectangle {
-                    x: 5px;
-                    y: 5px;
-                    width: parent.width - 10px;
-                    height: parent.height - 10px;
-                    border-radius: 3px;
+                    x: 5px * root.size-factor;
+                    y: 5px * root.size-factor;
+                    width: parent.width - 10px * root.size-factor;
+                    height: parent.height - 10px * root.size-factor;
+                    border-radius: 3px * root.size-factor;
                     background: transparent;
                     border-width: 1px;
                     border-color: #94a3b844;
@@ -165,7 +168,7 @@ export component PlayingCard inherits Rectangle {
                     Text {
                         text: "♦";
                         color: #22c55e66;
-                        font-size: 28px;
+                        font-size: 28px * root.size-factor;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         width: 100%;
