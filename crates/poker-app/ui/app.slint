@@ -33,20 +33,34 @@ export component AppWindow inherits Window {
     in-out property <float> animation-progress: 0.0;
     in property <CardData> hole-left;
     in property <CardData> hole-right;
-    in property <int> pot-amount: 180;
+    in property <bool> show-hole-dock: true;
+    in property <string> hole-dock-owner: "Player 1";
+    in property <int> pot-amount: 0;
     in property <[string]> hand-log;
+    in property <string> table-headline: "Texas Hold'em";
+    in property <bool> can-next-hand: false;
+    in property <string> next-hand-label: "Next Hand";
     in-out property <bool> hole-revealed: false;
+
+    in property <bool> actions-enabled: false;
+    in property <bool> can-fold: false;
+    in property <bool> can-check: false;
+    in property <int> call-amount: 0;
+    in property <bool> can-bet-or-raise: false;
+    in property <string> raise-button-prefix: "Raise";
+    in-out property <float> raise-amount: 40;
+    in property <float> min-raise: 40;
+    in property <float> max-raise: 1000;
 
     callback add-seat();
     callback remove-seat(int);
     callback select-seat(int);
     callback assign-seat(int, string, string);
     callback start-table();
-    callback deal-next-street();
-    callback reset-board();
-    callback cycle-hole-cards();
-    callback toggle-seat-hands();
-    callback mock-action(string);
+    callback next-hand();
+    callback action-fold();
+    callback action-check-or-call();
+    callback action-bet-or-raise(int);
     callback toggle-deck-card(int);
     callback set-all-deck-cards(bool);
     callback select-animation(int);
@@ -88,16 +102,30 @@ export component AppWindow inherits Window {
         community-cards: root.community-cards;
         hole-left: root.hole-left;
         hole-right: root.hole-right;
+        show-hole-dock: root.show-hole-dock;
+        hole-dock-owner: root.hole-dock-owner;
         pot-amount: root.pot-amount;
         hand-log: root.hand-log;
+        table-headline: root.table-headline;
+        can-next-hand: root.can-next-hand;
+        next-hand-label: root.next-hand-label;
         hole-revealed <=> root.hole-revealed;
 
+        actions-enabled: root.actions-enabled;
+        can-fold: root.can-fold;
+        can-check: root.can-check;
+        call-amount: root.call-amount;
+        can-bet-or-raise: root.can-bet-or-raise;
+        raise-button-prefix: root.raise-button-prefix;
+        raise-amount <=> root.raise-amount;
+        min-raise: root.min-raise;
+        max-raise: root.max-raise;
+
         back-to-setup => { root.current-screen = 1; }
-        deal-next-street => { root.deal-next-street(); }
-        reset-board => { root.reset-board(); }
-        cycle-hole-cards => { root.cycle-hole-cards(); }
-        toggle-seat-hands => { root.toggle-seat-hands(); }
-        mock-action(action) => { root.mock-action(action); }
+        next-hand => { root.next-hand(); }
+        action-fold => { root.action-fold(); }
+        action-check-or-call => { root.action-check-or-call(); }
+        action-bet-or-raise(amount) => { root.action-bet-or-raise(amount); }
     }
 
     if current-screen == 3 : DeckViewerView {

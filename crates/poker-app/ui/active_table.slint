@@ -6,29 +6,38 @@ import { SeatAvatar } from "seat_icons.slint";
 
 component SmallToolbarButton inherits Rectangle {
     in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
     callback clicked();
 
     height: 32px;
     border-radius: 7px;
-    background: touch.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+    background: !root.enabled ? Theme.surface
+              : root.primary ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
+              : (touch.has-hover ? Theme.surface-hover : Theme.surface-elevated);
     border-width: 1px;
-    border-color: Theme.border;
+    border-color: root.primary && root.enabled ? Theme.accent : Theme.border;
+    opacity: root.enabled ? 1.0 : 0.45;
 
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
         Text {
             text: root.label;
-            color: Theme.text-secondary;
+            color: root.primary && root.enabled ? #052e16 : Theme.text-secondary;
             font-size: 12px;
-            font-weight: 600;
+            font-weight: root.primary ? 700 : 600;
             vertical-alignment: center;
         }
     }
 
     touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
     }
 }
 
@@ -68,13 +77,15 @@ component MiniCardBack inherits Rectangle {
 
 component PresetChipButton inherits Rectangle {
     in property <string> label;
+    in property <bool> enabled: true;
     callback clicked();
 
     height: 26px;
     border-radius: 6px;
-    background: touch.has-hover ? Theme.surface-hover : Theme.bg-dark;
+    background: root.enabled && touch.has-hover ? Theme.surface-hover : Theme.bg-dark;
     border-width: 1px;
     border-color: Theme.border;
+    opacity: root.enabled ? 1.0 : 0.4;
 
     Text {
         text: root.label;
@@ -86,8 +97,12 @@ component PresetChipButton inherits Rectangle {
     }
 
     touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
     }
 }
 
@@ -96,21 +111,31 @@ export component ActiveTableView inherits Rectangle {
     in property <[CardData]> community-cards;
     in property <CardData> hole-left;
     in property <CardData> hole-right;
-    in property <int> pot-amount: 180;
+    in property <bool> show-hole-dock: true;
+    in property <string> hole-dock-owner: "Player 1";
+    in property <int> pot-amount: 0;
     in property <[string]> hand-log;
+    in property <string> table-headline: "Texas Hold'em";
+    in property <bool> can-next-hand: false;
+    in property <string> next-hand-label: "Next Hand";
 
     in-out property <bool> hole-revealed: false;
-    in-out property <float> raise-amount: 120;
+    in property <bool> actions-enabled: false;
+    in property <bool> can-fold: false;
+    in property <bool> can-check: false;
+    in property <int> call-amount: 0;
+    in property <bool> can-bet-or-raise: false;
+    in property <string> raise-button-prefix: "Raise";
+    in-out property <float> raise-amount: 40;
     in property <float> min-raise: 40;
     in property <float> max-raise: 1000;
     in-out property <bool> log-modal-open: false;
 
     callback back-to-setup();
-    callback deal-next-street();
-    callback reset-board();
-    callback cycle-hole-cards();
-    callback toggle-seat-hands();
-    callback mock-action(string);
+    callback next-hand();
+    callback action-fold();
+    callback action-check-or-call();
+    callback action-bet-or-raise(int);
 
     background: Theme.bg-dark;
 
@@ -140,7 +165,7 @@ export component ActiveTableView inherits Rectangle {
                 }
 
                 Text {
-                    text: "Active Table — Animation Sandbox";
+                    text: root.table-headline;
                     color: Theme.text-primary;
                     font-size: 16px;
                     font-weight: 700;
@@ -148,30 +173,16 @@ export component ActiveTableView inherits Rectangle {
                 }
             }
 
-            // Sandbox animation triggers + Hand Log modal button
+            // Table controls + Hand Log modal button
             HorizontalLayout {
                 spacing: 8px;
                 alignment: end;
 
-                SmallToolbarButton {
-                    label: "Deal Next Street";
+                if root.can-next-hand : SmallToolbarButton {
+                    label: root.next-hand-label;
+                    primary: true;
                     y: (parent.height - self.height) / 2;
-                    clicked => { root.deal-next-street(); }
-                }
-                SmallToolbarButton {
-                    label: "Reset Board";
-                    y: (parent.height - self.height) / 2;
-                    clicked => { root.reset-board(); }
-                }
-                SmallToolbarButton {
-                    label: "Swap Hole Cards";
-                    y: (parent.height - self.height) / 2;
-                    clicked => { root.cycle-hole-cards(); }
-                }
-                SmallToolbarButton {
-                    label: "Toggle Seat Hands";
-                    y: (parent.height - self.height) / 2;
-                    clicked => { root.toggle-seat-hands(); }
+                    clicked => { root.next-hand(); }
                 }
                 SmallToolbarButton {
                     label: "Hand Log";
@@ -390,6 +401,7 @@ export component ActiveTableView inherits Rectangle {
                             color: seat.is-thinking ? Theme.accent-amber : Theme.accent-blue;
                             font-size: 10px;
                             font-weight: 600;
+                            overflow: elide;
                         }
                     }
                 }
@@ -397,10 +409,10 @@ export component ActiveTableView inherits Rectangle {
         }
 
         // Bottom-Middle: Two fanned-out hidden player cards with hover grow/raise and click-to-flip
-        hand-dock := Rectangle {
+        if root.show-hole-dock : hand-dock := Rectangle {
             property <bool> any-hovered: left-card.hovered || right-card.hovered;
 
-            width: 220px;
+            width: 240px;
             height: 156px;
             x: (parent.width - self.width) / 2;
             y: parent.height - self.height - 12px;
@@ -411,7 +423,7 @@ export component ActiveTableView inherits Rectangle {
                 x: 0px;
                 y: parent.height - 18px;
                 width: parent.width;
-                text: root.hole-revealed ? "Click cards to hide" : "Hover to peek • Click to flip";
+                text: root.hole-dock-owner + (root.hole-revealed ? " • Click to hide" : " • Click to flip");
                 color: Theme.text-muted;
                 font-size: 11px;
                 horizontal-alignment: center;
@@ -420,7 +432,7 @@ export component ActiveTableView inherits Rectangle {
             left-card := PlayingCard {
                 width: 90px;
                 height: 126px;
-                x: 28px;
+                x: 38px;
                 y: self.hovered ? -12px : (hand-dock.any-hovered ? 4px : 10px);
                 rank: root.hole-left.rank;
                 suit: root.hole-left.suit;
@@ -437,7 +449,7 @@ export component ActiveTableView inherits Rectangle {
             right-card := PlayingCard {
                 width: 90px;
                 height: 126px;
-                x: 100px;
+                x: 110px;
                 y: self.hovered ? -12px : (hand-dock.any-hovered ? 4px : 10px);
                 rank: root.hole-right.rank;
                 suit: root.hole-right.suit;
@@ -452,7 +464,7 @@ export component ActiveTableView inherits Rectangle {
             }
         }
 
-        // Bottom-Right: Compact Action Panel (Fold, Call, Raise + slider & presets)
+        // Bottom-Right: Compact Action Panel (Fold, Check/Call, Bet/Raise + slider & presets)
         action-panel := Rectangle {
             width: 310px;
             height: 136px;
@@ -461,10 +473,11 @@ export component ActiveTableView inherits Rectangle {
             border-radius: 12px;
             background: Theme.surface;
             border-width: 1.5px;
-            border-color: Theme.border;
+            border-color: root.actions-enabled ? Theme.accent : Theme.border;
             drop-shadow-blur: 20px;
             drop-shadow-color: #00000099;
             drop-shadow-offset-y: 6px;
+            opacity: root.actions-enabled ? 1.0 : 0.6;
 
             VerticalLayout {
                 padding: 12px;
@@ -476,6 +489,7 @@ export component ActiveTableView inherits Rectangle {
 
                     PresetChipButton {
                         label: "1/2 Pot";
+                        enabled: root.actions-enabled && root.can-bet-or-raise;
                         horizontal-stretch: 1;
                         clicked => {
                             root.raise-amount = max(root.min-raise, min(root.max-raise, round(root.pot-amount / 2)));
@@ -483,6 +497,7 @@ export component ActiveTableView inherits Rectangle {
                     }
                     PresetChipButton {
                         label: "Pot";
+                        enabled: root.actions-enabled && root.can-bet-or-raise;
                         horizontal-stretch: 1;
                         clicked => {
                             root.raise-amount = max(root.min-raise, min(root.max-raise, root.pot-amount));
@@ -490,6 +505,7 @@ export component ActiveTableView inherits Rectangle {
                     }
                     PresetChipButton {
                         label: "All-In";
+                        enabled: root.actions-enabled && root.can-bet-or-raise;
                         horizontal-stretch: 1;
                         clicked => {
                             root.raise-amount = root.max-raise;
@@ -497,7 +513,7 @@ export component ActiveTableView inherits Rectangle {
                     }
 
                     Text {
-                        text: "$" + round(root.raise-amount);
+                        text: root.can-bet-or-raise ? ("$" + round(root.raise-amount)) : "—";
                         color: Theme.accent;
                         font-size: 13px;
                         font-weight: 700;
@@ -509,13 +525,14 @@ export component ActiveTableView inherits Rectangle {
 
                 // Raise slider
                 Slider {
+                    enabled: root.actions-enabled && root.can-bet-or-raise && root.max-raise > root.min-raise;
                     minimum: root.min-raise;
-                    maximum: root.max-raise;
+                    maximum: max(root.min-raise + 1, root.max-raise);
                     value <=> root.raise-amount;
                     height: 24px;
                 }
 
-                // Primary action buttons: Fold, Call, Raise
+                // Primary action buttons: Fold, Check/Call, Bet/Raise
                 HorizontalLayout {
                     spacing: 8px;
 
@@ -524,7 +541,10 @@ export component ActiveTableView inherits Rectangle {
                         height: 40px;
                         horizontal-stretch: 1;
                         border-radius: 8px;
-                        background: fold-touch.has-hover ? Theme.danger-hover : Theme.danger;
+                        background: (root.actions-enabled && root.can-fold)
+                                  ? (fold-touch.has-hover ? Theme.danger-hover : Theme.danger)
+                                  : Theme.surface-elevated;
+                        opacity: (root.actions-enabled && root.can-fold) ? 1.0 : 0.45;
 
                         Text {
                             text: "Fold";
@@ -535,20 +555,29 @@ export component ActiveTableView inherits Rectangle {
                             vertical-alignment: center;
                         }
                         fold-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.mock-action("Fold"); }
+                            mouse-cursor: (root.actions-enabled && root.can-fold) ? pointer : default;
+                            clicked => {
+                                if root.actions-enabled && root.can-fold {
+                                    root.action-fold();
+                                }
+                            }
                         }
                     }
 
-                    // Call / Check
+                    // Check / Call
                     Rectangle {
                         height: 40px;
                         horizontal-stretch: 1;
                         border-radius: 8px;
-                        background: call-touch.has-hover ? Theme.accent-blue-hover : Theme.accent-blue;
+                        background: (root.actions-enabled && (root.can-check || root.call-amount > 0))
+                                  ? (call-touch.has-hover ? Theme.accent-blue-hover : Theme.accent-blue)
+                                  : Theme.surface-elevated;
+                        opacity: (root.actions-enabled && (root.can-check || root.call-amount > 0)) ? 1.0 : 0.45;
 
                         Text {
-                            text: "Call $40";
+                            text: root.can-check ? "Check"
+                                : root.call-amount > 0 ? ("Call $" + root.call-amount)
+                                : "Check";
                             color: #ffffff;
                             font-size: 13px;
                             font-weight: 700;
@@ -556,29 +585,42 @@ export component ActiveTableView inherits Rectangle {
                             vertical-alignment: center;
                         }
                         call-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.mock-action("Call $40"); }
+                            mouse-cursor: (root.actions-enabled && (root.can-check || root.call-amount > 0)) ? pointer : default;
+                            clicked => {
+                                if root.actions-enabled && (root.can-check || root.call-amount > 0) {
+                                    root.action-check-or-call();
+                                }
+                            }
                         }
                     }
 
-                    // Raise
+                    // Bet / Raise
                     Rectangle {
                         height: 40px;
                         horizontal-stretch: 1.2;
                         border-radius: 8px;
-                        background: raise-touch.has-hover ? Theme.accent-hover : Theme.accent;
+                        background: (root.actions-enabled && root.can-bet-or-raise)
+                                  ? (raise-touch.has-hover ? Theme.accent-hover : Theme.accent)
+                                  : Theme.surface-elevated;
+                        opacity: (root.actions-enabled && root.can-bet-or-raise) ? 1.0 : 0.45;
 
                         Text {
-                            text: "Raise $" + round(root.raise-amount);
-                            color: #052e16;
+                            text: root.can-bet-or-raise
+                                ? (root.raise-button-prefix + " $" + round(root.raise-amount))
+                                : root.raise-button-prefix;
+                            color: (root.actions-enabled && root.can-bet-or-raise) ? #052e16 : Theme.text-muted;
                             font-size: 13px;
                             font-weight: 800;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
                         raise-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.mock-action("Raise $" + round(root.raise-amount)); }
+                            mouse-cursor: (root.actions-enabled && root.can-bet-or-raise) ? pointer : default;
+                            clicked => {
+                                if root.actions-enabled && root.can-bet-or-raise {
+                                    root.action-bet-or-raise(round(root.raise-amount));
+                                }
+                            }
                         }
                     }
                 }
@@ -599,8 +641,8 @@ export component ActiveTableView inherits Rectangle {
         }
 
         Rectangle {
-            width: 480px;
-            height: 420px;
+            width: 520px;
+            height: 440px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             border-radius: 14px;
@@ -639,13 +681,13 @@ export component ActiveTableView inherits Rectangle {
 
                     VerticalLayout {
                         padding: 12px;
-                        spacing: 6px;
+                        spacing: 5px;
                         alignment: start;
 
                         for entry in root.hand-log : Text {
                             text: entry;
                             color: Theme.text-secondary;
-                            font-size: 13px;
+                            font-size: 12px;
                             wrap: word-wrap;
                         }
                     }

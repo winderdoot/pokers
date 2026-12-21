@@ -1,3 +1,4 @@
+use poker_engine::{Card, Rank, Suit};
 use slint::SharedString;
 
 use crate::CardData;
@@ -23,6 +24,43 @@ pub fn make_card(rank: &str, suit_index: i32, face_up: bool, dealt: bool) -> Car
         face_up,
         dealt,
     }
+}
+
+/// Converts a `poker_engine::Card` into a Slint `CardData` struct.
+pub fn card_to_slint(card: Card, face_up: bool, dealt: bool) -> CardData {
+    let rank = match card.rank {
+        Rank::Two => "2",
+        Rank::Three => "3",
+        Rank::Four => "4",
+        Rank::Five => "5",
+        Rank::Six => "6",
+        Rank::Seven => "7",
+        Rank::Eight => "8",
+        Rank::Nine => "9",
+        Rank::Ten => "10",
+        Rank::Jack => "J",
+        Rank::Queen => "Q",
+        Rank::King => "K",
+        Rank::Ace => "A",
+    };
+    let suit_index = match card.suit {
+        Suit::Spades => 0,
+        Suit::Hearts => 1,
+        Suit::Diamonds => 2,
+        Suit::Clubs => 3,
+    };
+    make_card(rank, suit_index, face_up, dealt)
+}
+
+/// Empty (undealt) card slot placeholder for community or hole card slots.
+pub fn empty_card_slot() -> CardData {
+    make_card("", 0, false, false)
+}
+
+/// Formats a `poker_engine::Card` with Unicode suit symbols for hand logs (e.g. `A♠`, `10♥`).
+pub fn format_card_pretty(card: Card) -> String {
+    let data = card_to_slint(card, true, true);
+    format!("{}{}", data.rank, data.suit)
 }
 
 /// Builds a standard 52-card deck grouped by suit (`♠`, `♥`, `♦`, `♣`) and sorted `2..A`.
@@ -51,5 +89,19 @@ mod tests {
         assert_eq!(deck[51].rank.as_str(), "A");
         assert_eq!(deck[51].suit.as_str(), "♣");
         assert!(deck.iter().all(|c| c.face_up && c.dealt));
+    }
+
+    #[test]
+    fn card_to_slint_maps_ranks_and_suits() {
+        let ten_hearts = card_to_slint(Card::new(Rank::Ten, Suit::Hearts), true, true);
+        assert_eq!(ten_hearts.rank.as_str(), "10");
+        assert_eq!(ten_hearts.suit.as_str(), "♥");
+        assert_eq!(ten_hearts.suit_index, 1);
+
+        let ace_spades = card_to_slint(Card::new(Rank::Ace, Suit::Spades), false, true);
+        assert_eq!(ace_spades.rank.as_str(), "A");
+        assert_eq!(ace_spades.suit.as_str(), "♠");
+        assert_eq!(ace_spades.suit_index, 0);
+        assert!(!ace_spades.face_up);
     }
 }

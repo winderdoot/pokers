@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 poker-engine = { path = "../poker-engine" }
+rand = "0.9"
 slint = "1.19"
 
 [build-dependencies]

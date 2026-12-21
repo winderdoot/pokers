@@ -122,9 +122,12 @@ impl SeatRoster {
         }
     }
 
-    #[cfg(test)]
     pub fn seats(&self) -> &[SeatState] {
         &self.seats
+    }
+
+    pub fn seats_mut(&mut self) -> &mut [SeatState] {
+        &mut self.seats
     }
 
     pub fn seat(&self, index: usize) -> Option<&SeatState> {
@@ -172,35 +175,6 @@ impl SeatRoster {
         seat.name = final_name.clone();
         seat.assigned = role != SeatRole::Empty;
         Some(final_name)
-    }
-
-    /// Populates initial mock table state (stacks, dealer button, statuses) when entering Active Table.
-    pub fn prepare_for_active_table(&mut self) {
-        for (i, seat) in self.seats.iter_mut().enumerate() {
-            seat.chips = DEFAULT_STARTING_CHIPS;
-            seat.is_dealer = i == 0;
-            seat.is_active = i == 0;
-            seat.is_thinking = i == 1 && seat.role.is_bot();
-            seat.has_cards = true;
-            seat.status = if i == 0 {
-                "Your Turn".to_string()
-            } else if seat.is_thinking {
-                "Thinking...".to_string()
-            } else if i % 2 == 0 {
-                "Call $40".to_string()
-            } else {
-                "Check".to_string()
-            };
-        }
-    }
-
-    /// Toggles whether seated players currently hold hidden hole cards.
-    pub fn toggle_all_seat_cards(&mut self) -> bool {
-        let next_state = !self.seats.iter().any(|s| s.has_cards);
-        for seat in &mut self.seats {
-            seat.has_cards = next_state;
-        }
-        next_state
     }
 
     pub fn unassigned_count(&self) -> usize {
@@ -285,18 +259,6 @@ mod tests {
         assert_eq!(name.as_deref(), Some("LLM Bot 3"));
         assert!(roster.can_start());
         assert_eq!(roster.seat(2).unwrap().role, SeatRole::BotLlm);
-    }
-
-    #[test]
-    fn toggle_all_seat_cards_flips_all_seats() {
-        let mut roster = SeatRoster::default_two_player();
-        assert!(roster.seats().iter().all(|s| s.has_cards));
-
-        assert!(!roster.toggle_all_seat_cards());
-        assert!(roster.seats().iter().all(|s| !s.has_cards));
-
-        assert!(roster.toggle_all_seat_cards());
-        assert!(roster.seats().iter().all(|s| s.has_cards));
     }
 
     #[test]
