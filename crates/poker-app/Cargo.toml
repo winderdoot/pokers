@@ -7,6 +7,10 @@ edition.workspace = true
 poker-engine = { path = "../poker-engine" }
 rand = "0.9"
 slint = "1.19"
+cpal = "0.15"
+lewton = "0.10"
+hound = "3.5"
+claxon = "0.4"
 
 [build-dependencies]
 slint-build = "1.19"
