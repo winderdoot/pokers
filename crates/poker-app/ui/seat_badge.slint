@@ -105,14 +105,17 @@ component SeatInfoPlate inherits Rectangle {
         }
     }
 
-    // Floating net-profit delta badge above the plate
+    // Floating net-profit / net-loss delta badge above the plate
     if seat.net-delta-label != "" : Rectangle {
+        property <bool> is-even: seat.net-delta-label == "Even";
         x: (parent.width - self.width) / 2;
         y: -15px;
         height: 20px;
         min-width: 48px;
         border-radius: 10px;
-        background: seat.net-delta-positive ? Theme.accent : Theme.accent-amber;
+        background: seat.net-delta-positive ? Theme.accent
+                  : is-even ? Theme.accent-amber
+                  : Theme.danger;
         border-width: 1px;
         border-color: #ffffff55;
         drop-shadow-blur: 10px;
@@ -123,7 +126,7 @@ component SeatInfoPlate inherits Rectangle {
             padding-right: 8px;
             Text {
                 text: seat.net-delta-label;
-                color: #052e16;
+                color: (seat.net-delta-positive || is-even) ? #052e16 : #ffffff;
                 font-size: 10px;
                 font-weight: 800;
                 vertical-alignment: center;

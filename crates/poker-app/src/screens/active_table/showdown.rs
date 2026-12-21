@@ -299,6 +299,17 @@ impl HandResolutionSequencer {
         self.timeline.is_finished()
     }
 
+    /// Returns `true` once the resolution timeline has reached the winnings/payout phase
+    /// (so net-loss badges can appear alongside pot awards).
+    pub fn is_in_payout_phase(&self) -> bool {
+        self.timeline.is_finished()
+            || matches!(
+                self.timeline.current(),
+                Some((ResolutionStage::WaitPayoutPrompt { .. }, _))
+                    | Some((ResolutionStage::AwardPot { .. }, _))
+            )
+    }
+
     pub fn has_showdown_cards(&self) -> bool {
         !self.showdown_entries.is_empty()
     }

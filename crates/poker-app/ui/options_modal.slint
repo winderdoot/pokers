@@ -38,6 +38,7 @@ export component OptionsModal inherits Rectangle {
     in property <int> payout-pacing: 0; // 0 = Auto, 1 = Step-by-Step
     in property <int> shuffle-style: 0; // 0 = Riffle, 1 = Cut, 2 = Wash, 3 = Grand, 4 = Off
     in property <int> sound-volume: 75; // 0..=100 (0 = Muted)
+    in property <int> ui-scale: 100;    // 80..=130 (% proportional UI scale)
     in property <bool> show-llm-thoughts: true;
     in-out property <string> env-file-path: ".env";
     in-out property <string> api-key-name: "OPENROUTER_API_KEY";
@@ -49,6 +50,7 @@ export component OptionsModal inherits Rectangle {
     callback select-payout-pacing(int);
     callback select-shuffle-style(int);
     callback select-sound-volume(int);
+    callback select-ui-scale(int);
     callback set-show-llm-thoughts(bool);
     callback save-api-key-config(string, string);
     callback close();
@@ -262,6 +264,78 @@ export component OptionsModal inherits Rectangle {
                     text: root.sound-volume <= 0
                         ? "All table and card sound effects muted."
                         : "Card, chip, showdown, and payout sound effects.";
+                    color: Theme.text-muted;
+                    font-size: 11px;
+                }
+            }
+
+            // Proportional UI Scale Slider (80%..=130%)
+            VerticalLayout {
+                spacing: 6px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+
+                    Text {
+                        text: "UI Scale";
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        if root.ui-scale != 100 : Rectangle {
+                            height: 20px;
+                            border-radius: 5px;
+                            background: reset-scale-touch.has-hover ? Theme.surface-hover : Theme.bg-dark;
+                            border-width: 1px;
+                            border-color: Theme.border;
+
+                            HorizontalLayout {
+                                padding-left: 7px;
+                                padding-right: 7px;
+                                Text {
+                                    text: "Reset";
+                                    color: Theme.text-secondary;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            reset-scale-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    UiAudio.button-clicked();
+                                    root.select-ui-scale(100);
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: root.ui-scale + "%";
+                            color: Theme.accent;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                Slider {
+                    minimum: 80;
+                    maximum: 130;
+                    step: 5;
+                    value: root.ui-scale;
+                    height: 26px;
+                    changed(val) => { root.select-ui-scale(round(val)); }
+                }
+
+                Text {
+                    text: "Scales the entire interface proportionally (80% – 130%).";
                     color: Theme.text-muted;
                     font-size: 11px;
                 }

@@ -137,12 +137,44 @@ impl Default for SoundVolume {
     }
 }
 
+/// Proportional global UI scale percentage (`80..=130`, step `5`, default `100`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UiScale(u16);
+
+impl UiScale {
+    pub const MIN_PERCENT: i32 = 80;
+    pub const MAX_PERCENT: i32 = 130;
+    pub const DEFAULT: Self = Self(100);
+
+    pub fn from_i32(value: i32) -> Self {
+        let clamped = value.clamp(Self::MIN_PERCENT, Self::MAX_PERCENT);
+        // Snap to 5% increments to keep crisp, balanced steps.
+        let snapped = ((clamped + 2) / 5) * 5;
+        Self(snapped.clamp(Self::MIN_PERCENT, Self::MAX_PERCENT) as u16)
+    }
+
+    pub fn as_i32(self) -> i32 {
+        i32::from(self.0)
+    }
+
+    pub fn factor(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+}
+
+impl Default for UiScale {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// Shared user preferences editable from both the Launcher and Active Table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameOptions {
     pub payout_pacing: PayoutPacing,
     pub shuffle_style: ShuffleStyle,
     pub sound_volume: SoundVolume,
+    pub ui_scale: UiScale,
     pub bot_think_delay: BotThinkDelay,
     pub show_llm_thoughts: bool,
     pub env_config: EnvKeyConfig,
@@ -154,6 +186,7 @@ impl Default for GameOptions {
             payout_pacing: PayoutPacing::default(),
             shuffle_style: ShuffleStyle::default(),
             sound_volume: SoundVolume::default(),
+            ui_scale: UiScale::default(),
             bot_think_delay: BotThinkDelay::default(),
             show_llm_thoughts: true,
             env_config: EnvKeyConfig::default(),
@@ -186,6 +219,11 @@ mod tests {
         assert_eq!(SoundVolume::from_i32(75).as_i32(), 75);
         assert!(!SoundVolume::from_i32(75).is_muted());
         assert_eq!(SoundVolume::from_i32(150).as_i32(), 100);
+
+        assert_eq!(UiScale::from_i32(40).as_i32(), 80);
+        assert_eq!(UiScale::from_i32(100).as_i32(), 100);
+        assert!((UiScale::from_i32(115).factor() - 1.15).abs() < 1e-6);
+        assert_eq!(UiScale::from_i32(200).as_i32(), 130);
     }
 
     #[test]

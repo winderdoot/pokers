@@ -1,3 +1,4 @@
+import { AboutSlint } from "std-widgets.slint";
 import { Theme, UiAudio } from "theme.slint";
 import { PlayingCard } from "playing_card.slint";
 
@@ -436,6 +437,25 @@ export component LauncherView inherits Rectangle {
         FeltShowcase {
             horizontal-stretch: 1.25;
             min-width: 400px;
+        }
+    }
+
+    // Required Slint Royalty-Free attribution widget (standard AboutSlint badge)
+    Rectangle {
+        width: 132px;
+        height: 54px;
+        x: parent.width - self.width - 20px;
+        y: parent.height - self.height - 16px;
+        border-radius: 9px;
+        background: #0d1117cc;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+
+        AboutSlint {
+            width: 116px;
+            height: 42px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
         }
     }
 }

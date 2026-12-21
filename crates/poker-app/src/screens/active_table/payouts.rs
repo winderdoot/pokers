@@ -27,7 +27,7 @@ pub struct PotDescriptor {
     pub winner_summary: String,
 }
 
-/// Net profit outcome for a seat that won at least one pot (or uncalled return) in the hand.
+/// Net profit/loss outcome for a seat that participated (committed chips or won a pot) in the hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeatNetOutcome {
     pub gross_awarded: u64,
@@ -49,6 +49,9 @@ impl SeatNetOutcome {
             )
         } else if net_profit == 0 {
             ("Split ($0)".to_string(), "Even".to_string(), false)
+        } else if gross_awarded == 0 {
+            let loss = -net_profit;
+            (format!("Lost -${loss}"), format!("-${loss}"), false)
         } else {
             let loss = -net_profit;
             (
@@ -233,10 +236,10 @@ pub fn compute_seat_net_outcomes(
         .into_iter()
         .enumerate()
         .map(|(seat, gross)| {
-            if gross == 0 {
+            let committed = committed_by_seat.get(seat).copied().unwrap_or(0);
+            if gross == 0 && committed == 0 {
                 None
             } else {
-                let committed = committed_by_seat.get(seat).copied().unwrap_or(0);
                 Some(SeatNetOutcome::from_totals(gross, committed))
             }
         })
@@ -269,6 +272,18 @@ mod tests {
         assert_eq!(side_only.status_label, "Won $400 (-$600 net)");
         assert_eq!(side_only.delta_pill, "-$600");
         assert!(!side_only.is_positive);
+
+        // Pure net loss (won $0 after committing $120) -> -$120.
+        let pure_loss = SeatNetOutcome::from_totals(0, 120);
+        assert_eq!(pure_loss.net_profit, -120);
+        assert_eq!(pure_loss.status_label, "Lost -$120");
+        assert_eq!(pure_loss.delta_pill, "-$120");
+        assert!(!pure_loss.is_positive);
+
+        let outcomes = compute_seat_net_outcomes(&[(0, vec![(0, 240)])], &[120, 120, 0]);
+        assert_eq!(outcomes[0].as_ref().unwrap().net_profit, 120);
+        assert_eq!(outcomes[1].as_ref().unwrap().net_profit, -120);
+        assert!(outcomes[2].is_none());
     }
 
     #[test]

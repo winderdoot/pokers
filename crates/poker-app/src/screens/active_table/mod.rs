@@ -24,7 +24,7 @@ use crate::audio::{SoundCue, SoundEngine};
 use crate::models::card::{
     card_to_slint, card_to_slint_highlighted, empty_card_slot, format_card_pretty,
 };
-use crate::models::options::{GameOptions, PayoutPacing, ShuffleStyle, SoundVolume};
+use crate::models::options::{GameOptions, PayoutPacing, ShuffleStyle, SoundVolume, UiScale};
 use crate::models::seat::{DEFAULT_STARTING_CHIPS, SeatRole, SeatRoster};
 use crate::screens::active_table::deal_intro::{
     BoardRevealSequencer, DealIntroSequencer, build_table_markers,
@@ -985,6 +985,7 @@ impl ActiveTableState {
             .highlighted_eligible_seats(self.selected_pot, &descriptors);
         let revealed_winners = self.resolution.revealed_winner_seats();
         let showdown_seats = self.resolution.showdown_seat_ids();
+        let in_payout_phase = self.resolution.is_in_payout_phase();
         let show_all_outcomes =
             !self.resolution.has_resolution() || self.resolution.is_finished();
 
@@ -1003,11 +1004,14 @@ impl ActiveTableState {
             ui_seat.is_pot_eligible = eligible_highlight.contains(&i);
 
             let outcome = self.seat_net_outcomes.get(i).and_then(|o| o.as_ref());
-            let reveal_this_winner =
-                outcome.is_some() && (show_all_outcomes || revealed_winners.contains(&i));
+            let reveal_this_outcome = outcome.is_some_and(|net| {
+                show_all_outcomes
+                    || revealed_winners.contains(&i)
+                    || (in_payout_phase && net.gross_awarded == 0 && net.net_profit < 0)
+            });
 
-            if let (true, Some(net)) = (reveal_this_winner, outcome) {
-                ui_seat.is_winner = net.net_profit >= 0;
+            if let (true, Some(net)) = (reveal_this_outcome, outcome) {
+                ui_seat.is_winner = net.gross_awarded > 0 && net.net_profit >= 0;
                 ui_seat.net_delta_label = net.delta_pill.clone();
                 ui_seat.net_delta_positive = net.is_positive;
             } else {
@@ -1025,7 +1029,7 @@ impl ActiveTableState {
                 "Thinking...".to_string()
             } else if ui_seat.is_active {
                 "Your Turn".to_string()
-            } else if let (true, Some(net)) = (reveal_this_winner, outcome) {
+            } else if let (true, Some(net)) = (reveal_this_outcome, outcome) {
                 net.status_label.clone()
             } else {
                 self.seat_statuses.get(i).cloned().unwrap_or_default()
@@ -1743,6 +1747,7 @@ impl ActiveTableController {
             ui.set_payout_pacing(opts.payout_pacing.as_i32());
             ui.set_shuffle_style(opts.shuffle_style.as_i32());
             ui.set_sound_volume(opts.sound_volume.as_i32());
+            ui.set_ui_scale(opts.ui_scale.as_i32());
             ui.set_show_llm_thoughts(opts.show_llm_thoughts);
             sync_api_key_status_to_ui(ui, &opts);
         }
@@ -1814,6 +1819,28 @@ impl ActiveTableController {
                 sound.set_volume(vol.volume());
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_sound_volume(vol.as_i32());
+                }
+            });
+        }
+
+        // Options: Proportional UI Scale Slider (80%..=130%)
+        {
+            let ui_weak = ui.as_weak();
+            let options = self.options.clone();
+            let base_scale = Rc::new(Cell::new(0.0f32));
+            ui.on_set_ui_scale(move |percent| {
+                let scale = UiScale::from_i32(percent);
+                options.borrow_mut().ui_scale = scale;
+                if let Some(ui) = ui_weak.upgrade() {
+                    if base_scale.get() <= 0.0 {
+                        let detected = ui.window().scale_factor();
+                        base_scale.set(if detected > 0.1 { detected } else { 1.0 });
+                    }
+                    ui.set_ui_scale(scale.as_i32());
+                    ui.window()
+                        .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged {
+                            scale_factor: base_scale.get() * scale.factor(),
+                        });
                 }
             });
         }
@@ -2280,11 +2307,18 @@ mod tests {
         assert_eq!(winner_outcome.delta_pill, "+$10");
 
         // Advance past the click prompt (if StepByStep) and the pot award animation.
+        // During WaitPayoutPrompt (winnings phase), the folding loser's -$10 badge is already shown!
+        assert!(!roster.seats()[0].is_winner);
+        assert_eq!(roster.seats()[0].net_delta_label, "-$10");
+        assert!(!roster.seats()[0].net_delta_positive);
+
         state.advance_resolution_on_click(&mut roster);
         state.tick_animations(5.0, &mut roster);
         assert!(roster.seats()[1].is_winner);
         assert_eq!(roster.seats()[1].status, "Won +$10");
         assert_eq!(roster.seats()[1].net_delta_label, "+$10");
+        assert_eq!(roster.seats()[0].status, "Lost -$10");
+        assert_eq!(roster.seats()[0].net_delta_label, "-$10");
     }
 
     #[test]

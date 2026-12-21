@@ -66,6 +66,7 @@ export component AppWindow inherits Window {
     in property <int> payout-pacing: 0;
     in property <int> shuffle-style: 0;
     in property <int> sound-volume: 75;
+    in property <int> ui-scale: 100;
     in property <bool> show-llm-thoughts: true;
     in-out property <string> env-file-path: ".env";
     in-out property <string> api-key-name: "OPENROUTER_API_KEY";
@@ -113,6 +114,7 @@ export component AppWindow inherits Window {
     callback set-payout-pacing(int);
     callback set-shuffle-style(int);
     callback set-sound-volume(int);
+    callback set-ui-scale(int);
     callback set-show-llm-thoughts(bool);
     callback save-api-key-config(string, string);
     callback set-llm-inspector-open(bool);
@@ -263,6 +265,7 @@ export component AppWindow inherits Window {
         payout-pacing: root.payout-pacing;
         shuffle-style: root.shuffle-style;
         sound-volume: root.sound-volume;
+        ui-scale: root.ui-scale;
         show-llm-thoughts: root.show-llm-thoughts;
         env-file-path <=> root.env-file-path;
         api-key-name <=> root.api-key-name;
@@ -271,6 +274,7 @@ export component AppWindow inherits Window {
         select-payout-pacing(mode) => { root.set-payout-pacing(mode); }
         select-shuffle-style(style) => { root.set-shuffle-style(style); }
         select-sound-volume(vol) => { root.set-sound-volume(vol); }
+        select-ui-scale(scale) => { root.set-ui-scale(scale); }
         set-show-llm-thoughts(show) => { root.set-show-llm-thoughts(show); }
         save-api-key-config(path, key-name) => { root.save-api-key-config(path, key-name); }
         close => { root.options-modal-open = false; }
