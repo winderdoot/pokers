@@ -125,12 +125,25 @@ impl ActiveTableController {
         // Start Table (populate mock active-table badges)
         {
             let ui_weak = ui.as_weak();
-            let roster = self.roster;
+            let roster = self.roster.clone();
             ui.on_start_table(move || {
                 let mut roster_mut = roster.borrow_mut();
                 roster_mut.prepare_for_active_table();
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_hole_revealed(false);
+                    roster_mut.sync_to_ui(&ui);
+                }
+            });
+        }
+
+        // Toggle Seat Hands (show/hide mini fanned hidden cards under portraits)
+        {
+            let ui_weak = ui.as_weak();
+            let roster = self.roster;
+            ui.on_toggle_seat_hands(move || {
+                let mut roster_mut = roster.borrow_mut();
+                roster_mut.toggle_all_seat_cards();
+                if let Some(ui) = ui_weak.upgrade() {
                     roster_mut.sync_to_ui(&ui);
                 }
             });

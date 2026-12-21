@@ -79,6 +79,7 @@ pub struct SeatState {
     pub status: String,
     pub is_thinking: bool,
     pub is_active: bool,
+    pub has_cards: bool,
 }
 
 /// Manages the configured seats shared between Table Setup and Active Table.
@@ -102,6 +103,7 @@ impl SeatRoster {
                     status: String::new(),
                     is_thinking: false,
                     is_active: true,
+                    has_cards: true,
                 },
                 SeatState {
                     id: 2,
@@ -113,6 +115,7 @@ impl SeatRoster {
                     status: "Thinking...".to_string(),
                     is_thinking: true,
                     is_active: false,
+                    has_cards: true,
                 },
             ],
             next_id: 3,
@@ -144,6 +147,7 @@ impl SeatRoster {
             status: String::new(),
             is_thinking: false,
             is_active: false,
+            has_cards: false,
         });
         true
     }
@@ -177,6 +181,7 @@ impl SeatRoster {
             seat.is_dealer = i == 0;
             seat.is_active = i == 0;
             seat.is_thinking = i == 1 && seat.role.is_bot();
+            seat.has_cards = true;
             seat.status = if i == 0 {
                 "Your Turn".to_string()
             } else if seat.is_thinking {
@@ -187,6 +192,15 @@ impl SeatRoster {
                 "Check".to_string()
             };
         }
+    }
+
+    /// Toggles whether seated players currently hold hidden hole cards.
+    pub fn toggle_all_seat_cards(&mut self) -> bool {
+        let next_state = !self.seats.iter().any(|s| s.has_cards);
+        for seat in &mut self.seats {
+            seat.has_cards = next_state;
+        }
+        next_state
     }
 
     pub fn unassigned_count(&self) -> usize {
@@ -218,6 +232,7 @@ impl SeatRoster {
                     status: SharedString::from(s.status.as_str()),
                     is_thinking: s.is_thinking,
                     is_active: s.is_active,
+                    has_cards: s.has_cards,
                 }
             })
             .collect();
@@ -270,6 +285,18 @@ mod tests {
         assert_eq!(name.as_deref(), Some("LLM Bot 3"));
         assert!(roster.can_start());
         assert_eq!(roster.seat(2).unwrap().role, SeatRole::BotLlm);
+    }
+
+    #[test]
+    fn toggle_all_seat_cards_flips_all_seats() {
+        let mut roster = SeatRoster::default_two_player();
+        assert!(roster.seats().iter().all(|s| s.has_cards));
+
+        assert!(!roster.toggle_all_seat_cards());
+        assert!(roster.seats().iter().all(|s| !s.has_cards));
+
+        assert!(roster.toggle_all_seat_cards());
+        assert!(roster.seats().iter().all(|s| s.has_cards));
     }
 
     #[test]

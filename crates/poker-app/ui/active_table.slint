@@ -32,6 +32,40 @@ component SmallToolbarButton inherits Rectangle {
     }
 }
 
+component MiniCardBack inherits Rectangle {
+    in property <angle> card-rotation: 0deg;
+
+    width: 24px;
+    height: 34px;
+    border-radius: 4px;
+    background: #f8fafc;
+    drop-shadow-blur: 6px;
+    drop-shadow-color: #00000077;
+    drop-shadow-offset-y: 2px;
+    transform-rotation: card-rotation;
+
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: 2.5px;
+        background: @linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%);
+        border-width: 1px;
+        border-color: #22c55e88;
+
+        Text {
+            text: "♦";
+            color: #22c55e66;
+            font-size: 11px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: 100%;
+            height: 100%;
+        }
+    }
+}
+
 component PresetChipButton inherits Rectangle {
     in property <string> label;
     callback clicked();
@@ -75,6 +109,7 @@ export component ActiveTableView inherits Rectangle {
     callback deal-next-street();
     callback reset-board();
     callback cycle-hole-cards();
+    callback toggle-seat-hands();
     callback mock-action(string);
 
     background: Theme.bg-dark;
@@ -132,6 +167,11 @@ export component ActiveTableView inherits Rectangle {
                     label: "Swap Hole Cards";
                     y: (parent.height - self.height) / 2;
                     clicked => { root.cycle-hole-cards(); }
+                }
+                SmallToolbarButton {
+                    label: "Toggle Seat Hands";
+                    y: (parent.height - self.height) / 2;
+                    clicked => { root.toggle-seat-hands(); }
                 }
                 SmallToolbarButton {
                     label: "Hand Log";
@@ -225,8 +265,8 @@ export component ActiveTableView inherits Rectangle {
 
         // Seat badges glued around the poker table perimeter
         for seat in root.seats : Rectangle {
-            width: 164px;
-            height: 62px;
+            width: 168px;
+            height: 82px;
             x: table-area.table-cx + seat.orbit-x * table-area.orbit-rx - self.width / 2;
             y: table-area.table-cy + seat.orbit-y * table-area.orbit-ry - self.height / 2;
             background: transparent;
@@ -235,23 +275,50 @@ export component ActiveTableView inherits Rectangle {
                 spacing: 8px;
                 alignment: start;
 
-                // Circular portrait with dealer badge
+                // Circular portrait with dealer badge and mini fanned hidden hand underneath
                 Rectangle {
                     width: 48px;
-                    height: 48px;
+                    height: 76px;
                     y: (parent.height - self.height) / 2;
                     background: transparent;
 
                     SeatAvatar {
+                        x: 0px;
+                        y: 0px;
                         role: seat.role;
                         assigned: seat.assigned;
                         selected: seat.is-active;
                         diameter: 48px;
                     }
 
+                    // Mini fanned hidden hand tucked under the circular portrait
+                    Rectangle {
+                        x: 4px;
+                        y: seat.has-cards ? 38px : 26px;
+                        width: 40px;
+                        height: 36px;
+                        background: transparent;
+                        opacity: seat.has-cards ? 1.0 : 0.0;
+
+                        animate y { duration: 200ms; easing: ease-out; }
+                        animate opacity { duration: 180ms; easing: ease-out; }
+
+                        MiniCardBack {
+                            x: 1px;
+                            y: 2px;
+                            card-rotation: -12deg;
+                        }
+
+                        MiniCardBack {
+                            x: 15px;
+                            y: 2px;
+                            card-rotation: 12deg;
+                        }
+                    }
+
                     if seat.is-dealer : Rectangle {
                         x: parent.width - 16px;
-                        y: parent.height - 16px;
+                        y: 32px;
                         width: 18px;
                         height: 18px;
                         border-radius: 9px;
@@ -274,6 +341,8 @@ export component ActiveTableView inherits Rectangle {
                 // Compact info plate
                 Rectangle {
                     horizontal-stretch: 1;
+                    height: 58px;
+                    y: (parent.height - self.height) / 2 - 6px;
                     border-radius: 9px;
                     background: Theme.surface-elevated;
                     border-width: seat.is-active ? 1.5px : 1px;

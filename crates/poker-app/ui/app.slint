@@ -45,6 +45,7 @@ export component AppWindow inherits Window {
     callback deal-next-street();
     callback reset-board();
     callback cycle-hole-cards();
+    callback toggle-seat-hands();
     callback mock-action(string);
     callback toggle-deck-card(int);
     callback set-all-deck-cards(bool);
@@ -95,6 +96,7 @@ export component AppWindow inherits Window {
         deal-next-street => { root.deal-next-street(); }
         reset-board => { root.reset-board(); }
         cycle-hole-cards => { root.cycle-hole-cards(); }
+        toggle-seat-hands => { root.toggle-seat-hands(); }
         mock-action(action) => { root.mock-action(action); }
     }
 
