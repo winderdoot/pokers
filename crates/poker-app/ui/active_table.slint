@@ -1,5 +1,5 @@
 import { Slider } from "std-widgets.slint";
-import { Theme, SeatData, CardData } from "theme.slint";
+import { Theme, SeatData, CardData, PotData, FlyingChipData } from "theme.slint";
 import { PlayingCard } from "playing_card.slint";
 import { PokerTableSurface } from "poker_table.slint";
 import { SeatAvatar } from "seat_icons.slint";
@@ -106,6 +106,73 @@ component PresetChipButton inherits Rectangle {
     }
 }
 
+component PotPill inherits Rectangle {
+    in property <PotData> pot;
+    callback clicked();
+
+    property <color> kind-accent: pot.kind == 1 ? Theme.accent-amber
+                                : pot.kind == 2 ? Theme.text-muted
+                                : Theme.brass;
+
+    height: 30px;
+    border-radius: 15px;
+    background: pot.is-animating ? #2a2110ee
+              : pot.is-selected ? #1b2838ee
+              : touch.has-hover ? #00000088
+              : #00000066;
+    border-width: (pot.is-animating || pot.is-selected) ? 2px : 1px;
+    border-color: pot.is-animating ? Theme.accent-amber
+                : pot.is-selected ? Theme.brass
+                : pot.kind == 1 ? #f59e0b88
+                : #ffffff28;
+    drop-shadow-blur: pot.is-animating ? 16px : 0px;
+    drop-shadow-color: pot.is-animating ? #f59e0b88 : transparent;
+
+    animate border-color { duration: 180ms; easing: ease-out; }
+    animate background { duration: 180ms; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 12px;
+        spacing: 6px;
+        alignment: center;
+
+        // Poker chip dot indicator
+        Rectangle {
+            width: 9px;
+            height: 9px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4.5px;
+            background: root.kind-accent;
+            border-width: 1.5px;
+            border-color: #ffffff88;
+        }
+
+        Text {
+            text: (pot.is-resolved ? "✓ " : "") + pot.label;
+            color: pot.kind == 1 ? #fde68a
+                 : pot.kind == 2 ? Theme.text-muted
+                 : Theme.text-secondary;
+            font-size: 11px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: "$" + pot.amount;
+            color: Theme.text-primary;
+            font-size: 12px;
+            font-weight: 800;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component ActiveTableView inherits Rectangle {
     in property <[SeatData]> seats;
     in property <[CardData]> community-cards;
@@ -114,6 +181,11 @@ export component ActiveTableView inherits Rectangle {
     in property <bool> show-hole-dock: true;
     in property <string> hole-dock-owner: "Player 1";
     in property <int> pot-amount: 0;
+    in property <[PotData]> pots;
+    in property <int> selected-pot-index: -1;
+    in property <string> payout-banner: "";
+    in property <int> payout-banner-kind: 0;
+    in property <[FlyingChipData]> flying-chips;
     in property <[string]> hand-log;
     in property <string> table-headline: "Texas Hold'em";
     in property <bool> can-next-hand: false;
@@ -136,6 +208,7 @@ export component ActiveTableView inherits Rectangle {
     callback action-fold();
     callback action-check-or-call();
     callback action-bet-or-raise(int);
+    callback select-pot(int);
 
     background: Theme.bg-dark;
 
@@ -208,15 +281,17 @@ export component ActiveTableView inherits Rectangle {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2 - 42px;
 
-            // Center: Pot + 5 community card slots
+            // Center: Multi-Pot Strip + 5 community card slots + Payout/Inspector strip
             VerticalLayout {
                 alignment: center;
-                spacing: 14px;
+                spacing: 12px;
 
-                    // Pot pill
+                    // Pot pills row (Main Pot + Side Pots + Uncalled)
                     HorizontalLayout {
                         alignment: center;
-                        Rectangle {
+                        spacing: 8px;
+
+                        if root.pots.length == 0 : Rectangle {
                             height: 28px;
                             border-radius: 14px;
                             background: #00000055;
@@ -227,11 +302,35 @@ export component ActiveTableView inherits Rectangle {
                                 padding-left: 16px;
                                 padding-right: 16px;
                                 Text {
-                                    text: "POT  $" + root.pot-amount;
+                                    text: "Pot  $" + root.pot-amount;
                                     color: Theme.text-primary;
                                     font-size: 13px;
                                     font-weight: 700;
-                                    letter-spacing: 0.8px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        for pot in root.pots : PotPill {
+                            pot: pot;
+                            clicked => { root.select-pot(pot.index); }
+                        }
+
+                        if root.pots.length > 1 : Rectangle {
+                            height: 30px;
+                            border-radius: 15px;
+                            background: #00000038;
+                            border-width: 1px;
+                            border-color: #ffffff18;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text {
+                                    text: "Total $" + root.pot-amount;
+                                    color: Theme.text-muted;
+                                    font-size: 11px;
+                                    font-weight: 600;
                                     vertical-alignment: center;
                                 }
                             }
@@ -263,6 +362,106 @@ export component ActiveTableView inherits Rectangle {
 
                                 animate y { duration: 240ms; easing: ease-out; }
                                 animate opacity { duration: 200ms; easing: ease-out; }
+                            }
+                        }
+                    }
+
+                    // Bottom felt status slot: Selected Pot Inspector OR Active Payout Banner OR Side-Pot Hint
+                    HorizontalLayout {
+                        alignment: center;
+
+                        if root.selected-pot-index >= 0 && root.selected-pot-index < root.pots.length : Rectangle {
+                            max-width: 520px;
+                            border-radius: 10px;
+                            background: #0d1520e8;
+                            border-width: 1.5px;
+                            border-color: Theme.brass;
+                            drop-shadow-blur: 16px;
+                            drop-shadow-color: #00000088;
+
+                            VerticalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
+                                spacing: 3px;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    spacing: 12px;
+                                    Text {
+                                        text: root.pots[root.selected-pot-index].label + "  •  $" + root.pots[root.selected-pot-index].amount;
+                                        color: Theme.brass;
+                                        font-size: 12px;
+                                        font-weight: 800;
+                                    }
+                                    Text {
+                                        text: "Eligible: " + root.pots[root.selected-pot-index].eligible-names;
+                                        color: Theme.text-primary;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                Text {
+                                    text: root.pots[root.selected-pot-index].explanation;
+                                    color: Theme.text-secondary;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+
+                                if root.pots[root.selected-pot-index].winner-summary != "" : Text {
+                                    text: "Result: " + root.pots[root.selected-pot-index].winner-summary;
+                                    color: Theme.accent;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                }
+                            }
+
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.select-pot(root.selected-pot-index); }
+                            }
+                        }
+
+                        if root.selected-pot-index < 0 && root.payout-banner != "" : Rectangle {
+                            max-width: 560px;
+                            height: 28px;
+                            border-radius: 14px;
+                            background: root.payout-banner-kind == 1 ? #2b210ee6 : #0b2416e6;
+                            border-width: 1px;
+                            border-color: root.payout-banner-kind == 1 ? Theme.accent-amber : Theme.accent;
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                Text {
+                                    text: root.payout-banner;
+                                    color: root.payout-banner-kind == 1 ? #fde68a : #bbf7d0;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        if root.selected-pot-index < 0 && root.payout-banner == "" && root.pots.length > 1 : Rectangle {
+                            height: 24px;
+                            border-radius: 12px;
+                            background: #00000044;
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                Text {
+                                    text: "Side pot active — click any pot above to see who is eligible";
+                                    color: #fde68acc;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
                             }
                         }
                     }
@@ -355,14 +554,23 @@ export component ActiveTableView inherits Rectangle {
                     height: 58px;
                     y: (parent.height - self.height) / 2 - 6px;
                     border-radius: 9px;
-                    background: Theme.surface-elevated;
-                    border-width: seat.is-active ? 1.5px : 1px;
-                    border-color: seat.is-active ? Theme.accent
+                    background: seat.is-winner ? #13281d
+                              : seat.is-pot-eligible ? #262015
+                              : Theme.surface-elevated;
+                    border-width: (seat.is-active || seat.is-winner || seat.is-pot-eligible) ? 2px : 1px;
+                    border-color: seat.is-winner ? Theme.accent
+                                : seat.is-pot-eligible ? Theme.brass
+                                : seat.is-active ? Theme.accent
                                 : seat.is-thinking ? Theme.accent-amber
                                 : Theme.border;
-                    drop-shadow-blur: 12px;
-                    drop-shadow-color: #00000077;
+                    drop-shadow-blur: (seat.is-winner || seat.is-pot-eligible) ? 16px : 12px;
+                    drop-shadow-color: seat.is-winner ? #22c55e66
+                                     : seat.is-pot-eligible ? #c9a45c66
+                                     : #00000077;
                     drop-shadow-offset-y: 3px;
+
+                    animate border-color { duration: 180ms; easing: ease-out; }
+                    animate background { duration: 180ms; easing: ease-out; }
 
                     VerticalLayout {
                         padding-left: 8px;
@@ -389,21 +597,103 @@ export component ActiveTableView inherits Rectangle {
                                 font-weight: 700;
                             }
                             Text {
-                                text: seat.role-label;
-                                color: Theme.text-muted;
+                                text: seat.is-pot-eligible ? "In Pot" : seat.role-label;
+                                color: seat.is-pot-eligible ? Theme.brass : Theme.text-muted;
                                 font-size: 9px;
+                                font-weight: seat.is-pot-eligible ? 700 : 400;
                                 overflow: elide;
                             }
                         }
 
                         if seat.status != "" : Text {
                             text: seat.status;
-                            color: seat.is-thinking ? Theme.accent-amber : Theme.accent-blue;
+                            color: seat.is-winner ? Theme.accent
+                                 : seat.is-thinking ? Theme.accent-amber
+                                 : Theme.accent-blue;
                             font-size: 10px;
-                            font-weight: 600;
+                            font-weight: seat.is-winner ? 700 : 600;
                             overflow: elide;
                         }
                     }
+
+                    // Floating net-profit delta badge (pops up above the winner's plate)
+                    if seat.net-delta-label != "" : Rectangle {
+                        x: parent.width - self.width - 4px;
+                        y: -14px;
+                        height: 20px;
+                        min-width: 44px;
+                        border-radius: 10px;
+                        background: seat.net-delta-positive ? Theme.accent : Theme.accent-amber;
+                        border-width: 1px;
+                        border-color: #ffffff55;
+                        drop-shadow-blur: 10px;
+                        drop-shadow-color: #00000088;
+
+                        HorizontalLayout {
+                            padding-left: 7px;
+                            padding-right: 7px;
+                            Text {
+                                text: seat.net-delta-label;
+                                color: #052e16;
+                                font-size: 10px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Animated flying chip packets moving from center pot to each winning seat
+        for chip in root.flying-chips : Rectangle {
+            property <length> start-x: table-area.table-cx;
+            property <length> start-y: table-area.table-cy - 68px;
+            property <length> end-x: table-area.table-cx + chip.target-orbit-x * table-area.orbit-rx;
+            property <length> end-y: table-area.table-cy + chip.target-orbit-y * table-area.orbit-ry;
+
+            width: 82px;
+            height: 28px;
+            x: self.start-x + (self.end-x - self.start-x) * chip.progress - self.width / 2;
+            y: self.start-y + (self.end-y - self.start-y) * chip.progress - chip.arc-lift * 34px - self.height / 2;
+            border-radius: 14px;
+            background: chip.kind == 1 ? #2e2108f2
+                      : chip.kind == 2 ? #1e293bf2
+                      : #0c2c1af2;
+            border-width: 1.5px;
+            border-color: chip.kind == 1 ? Theme.accent-amber
+                        : chip.kind == 2 ? Theme.text-muted
+                        : Theme.accent;
+            opacity: chip.opacity;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #000000aa;
+
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 10px;
+                spacing: 5px;
+                alignment: center;
+
+                // Mini poker chip disc
+                Rectangle {
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 7px;
+                    background: chip.kind == 1 ? Theme.accent-amber
+                              : chip.kind == 2 ? Theme.text-muted
+                              : Theme.brass;
+                    border-width: 2px;
+                    border-color: #ffffffaa;
+                }
+
+                Text {
+                    text: chip.label;
+                    color: Theme.text-primary;
+                    font-size: 11px;
+                    font-weight: 800;
+                    vertical-alignment: center;
                 }
             }
         }

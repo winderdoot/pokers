@@ -80,6 +80,10 @@ pub struct SeatState {
     pub is_thinking: bool,
     pub is_active: bool,
     pub has_cards: bool,
+    pub is_winner: bool,
+    pub is_pot_eligible: bool,
+    pub net_delta_label: String,
+    pub net_delta_positive: bool,
 }
 
 /// Manages the configured seats shared between Table Setup and Active Table.
@@ -104,6 +108,10 @@ impl SeatRoster {
                     is_thinking: false,
                     is_active: true,
                     has_cards: true,
+                    is_winner: false,
+                    is_pot_eligible: false,
+                    net_delta_label: String::new(),
+                    net_delta_positive: true,
                 },
                 SeatState {
                     id: 2,
@@ -116,6 +124,10 @@ impl SeatRoster {
                     is_thinking: true,
                     is_active: false,
                     has_cards: true,
+                    is_winner: false,
+                    is_pot_eligible: false,
+                    net_delta_label: String::new(),
+                    net_delta_positive: true,
                 },
             ],
             next_id: 3,
@@ -151,6 +163,10 @@ impl SeatRoster {
             is_thinking: false,
             is_active: false,
             has_cards: false,
+            is_winner: false,
+            is_pot_eligible: false,
+            net_delta_label: String::new(),
+            net_delta_positive: true,
         });
         true
     }
@@ -207,6 +223,10 @@ impl SeatRoster {
                     is_thinking: s.is_thinking,
                     is_active: s.is_active,
                     has_cards: s.has_cards,
+                    is_winner: s.is_winner,
+                    is_pot_eligible: s.is_pot_eligible,
+                    net_delta_label: SharedString::from(s.net_delta_label.as_str()),
+                    net_delta_positive: s.net_delta_positive,
                 }
             })
             .collect();

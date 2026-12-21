@@ -47,10 +47,37 @@ export struct SeatData {
     orbit-y: float,       // -1.0..1.0 unit-circle sine around table center
     chips: int,
     is-dealer: bool,
-    status: string,       // e.g. "Thinking...", "Raise 60", "Check", ""
+    status: string,       // e.g. "Thinking...", "Raise 60", "Check", "Won +$600"
     is-thinking: bool,
     is-active: bool,
     has-cards: bool,
+    is-winner: bool,
+    is-pot-eligible: bool,
+    net-delta-label: string,
+    net-delta-positive: bool,
+}
+
+export struct PotData {
+    index: int,
+    label: string,           // "Main Pot", "Side Pot 1", "Uncalled"
+    amount: int,
+    kind: int,               // 0 = main, 1 = side, 2 = uncalled
+    eligible-names: string,
+    explanation: string,
+    winner-summary: string,
+    is-resolved: bool,
+    is-animating: bool,
+    is-selected: bool,
+}
+
+export struct FlyingChipData {
+    label: string,
+    kind: int,               // 0 = main, 1 = side, 2 = uncalled
+    target-orbit-x: float,
+    target-orbit-y: float,
+    progress: float,         // 0.0 (pot center) -> 1.0 (winner seat)
+    arc-lift: float,         // 0.0..1.0 vertical arc factor
+    opacity: float,
 }
 
 export struct CardData {
