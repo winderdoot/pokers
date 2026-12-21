@@ -93,6 +93,7 @@ export component ActiveTableView inherits Rectangle {
     in property <DeckPoseData> deck-pose;
     in property <[DealingCardData]> dealing-cards;
     in property <[BoardRevealCardData]> board-reveal-cards;
+    in property <float> board-slots-opacity: 1.0;
     in property <bool> deal-intro-active: false;
     in property <string> stage-title: "";
     in property <string> stage-prompt: "";
@@ -245,6 +246,7 @@ export component ActiveTableView inherits Rectangle {
                         background: #00000024;
                         border-width: 1px;
                         border-color: #ffffff18;
+                        opacity: root.board-slots-opacity;
 
                         PlayingCard {
                             width: 72px;

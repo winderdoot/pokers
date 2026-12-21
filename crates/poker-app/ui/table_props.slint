@@ -110,6 +110,7 @@ export component TableDeckStack inherits Rectangle {
     y: root.table-cy + pose.y-norm * root.half-h - self.height / 2;
     background: transparent;
     visible: pose.visible;
+    transform-scale: pose.scale;
 
     // Subtle 3D deck stack depth layers
     CardBackGraphic {

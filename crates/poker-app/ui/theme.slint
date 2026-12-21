@@ -151,6 +151,7 @@ export struct DeckPoseData {
     visible: bool,
     x-norm: float,          // -1.0..1.0 relative to table-rail half-width
     y-norm: float,          // -1.0..1.0 relative to table-rail half-height
+    scale: float,           // DEAL_SCALE (0.65) during deal -> 1.0 when parked beside board
 }
 
 export struct DealingCardData {

@@ -540,6 +540,10 @@ impl ActiveTableState {
         self.deal_intro.deck_pose()
     }
 
+    pub fn board_slots_opacity(&self) -> f32 {
+        self.deal_intro.board_slots_opacity()
+    }
+
     pub fn dealing_cards_vec(&self) -> Vec<DealingCardData> {
         self.deal_intro.dealing_cards()
     }
@@ -974,6 +978,7 @@ fn sync_animation_frame_to_ui(
 ) {
     if state.is_deal_intro_active() {
         ui.set_deck_pose(state.deck_pose());
+        ui.set_board_slots_opacity(state.board_slots_opacity());
         sync_vec_model(&models.dealing_cards, state.dealing_cards_vec());
         return;
     }
@@ -1019,6 +1024,7 @@ fn sync_active_table_to_ui(
     sync_vec_model(&models.showdown_hands, state.showdown_hands_vec());
     sync_vec_model(&models.table_markers, state.table_markers_vec());
     ui.set_deck_pose(state.deck_pose());
+    ui.set_board_slots_opacity(state.board_slots_opacity());
     sync_vec_model(&models.dealing_cards, state.dealing_cards_vec());
     sync_vec_model(&models.board_reveal_cards, state.board_reveal_cards_vec());
     ui.set_deal_intro_active(state.is_deal_intro_active());

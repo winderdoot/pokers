@@ -19,7 +19,11 @@ const CASINO_WASH_PLAYBACK_RATE: f32 = 1.35;
 const GRAND_PLAYBACK_RATE: f32 = 1.65;
 const DEAL_CARD_STAGGER_SECS: f32 = 0.14;
 const DEAL_CARD_FLIGHT_SECS: f32 = 0.24;
-const PICKUP_AND_PARK_SECS: f32 = 0.50;
+const PICKUP_HANDS_SECS: f32 = 0.44;
+const PARK_DECK_SECS: f32 = 0.55;
+
+/// Compact deck/card scale used during shuffle, dealing, and before parking beside the board.
+pub const DEAL_SCALE: f32 = 0.65;
 
 const BOARD_CARD_STAGGER_SECS: f32 = 0.16;
 const BOARD_STREET_GAP_SECS: f32 = 0.34;
@@ -33,7 +37,8 @@ pub const REST_DECK_Y_NORM: f32 = 0.08;
 enum DealStage {
     Shuffle,
     DealPass,
-    PickUpAndParkDeck,
+    PickUpHands,
+    ParkDeckAndRevealSlots,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -140,7 +145,8 @@ impl DealIntroSequencer {
 
         if !self.assignments.is_empty() {
             stages.push(Stage::timed(DealStage::DealPass, deal_total_secs));
-            stages.push(Stage::timed(DealStage::PickUpAndParkDeck, PICKUP_AND_PARK_SECS));
+            stages.push(Stage::timed(DealStage::PickUpHands, PICKUP_HANDS_SECS));
+            stages.push(Stage::timed(DealStage::ParkDeckAndRevealSlots, PARK_DECK_SECS));
         }
 
         self.timeline = StageTimeline::from_stages(stages);
@@ -185,14 +191,27 @@ impl DealIntroSequencer {
         (ox * 0.78 + tx, oy * 0.70 + ty)
     }
 
-    /// Computes the live deck position (hidden during `DealStage::Shuffle` since the
-    /// `CardAnimation` cards represent the full deck directly).
+    /// Opacity (`0.0..=1.0`) of the 5 community card slots on the felt:
+    /// hidden during shuffle/deal/pickup, fading in smoothly as the deck parks and grows.
+    pub fn board_slots_opacity(&self) -> f32 {
+        match self.timeline.current() {
+            Some((DealStage::Shuffle | DealStage::DealPass | DealStage::PickUpHands, _)) => 0.0,
+            Some((DealStage::ParkDeckAndRevealSlots, t)) => ease_in_out_cubic(t),
+            None => 1.0,
+        }
+    }
+
+    /// Computes the live deck position and scale:
+    /// - Hidden during `Shuffle` (when the `CardAnimation` cards represent the deck)
+    /// - Compact `DEAL_SCALE` at the dealer during `DealPass` and `PickUpHands`
+    /// - Glides from dealer to resting spot while lerping `scale` from `DEAL_SCALE` -> `1.0`
     pub fn deck_pose(&self) -> DeckPoseData {
         if !self.has_active_table {
             return DeckPoseData {
                 visible: false,
                 x_norm: REST_DECK_X_NORM,
                 y_norm: REST_DECK_Y_NORM,
+                scale: 1.0,
             };
         }
 
@@ -202,24 +221,28 @@ impl DealIntroSequencer {
                 visible: false,
                 x_norm: dx,
                 y_norm: dy,
+                scale: DEAL_SCALE,
             },
-            Some((DealStage::DealPass, _)) => DeckPoseData {
+            Some((DealStage::DealPass | DealStage::PickUpHands, _)) => DeckPoseData {
                 visible: true,
                 x_norm: dx,
                 y_norm: dy,
+                scale: DEAL_SCALE,
             },
-            Some((DealStage::PickUpAndParkDeck, t)) => {
+            Some((DealStage::ParkDeckAndRevealSlots, t)) => {
                 let eased = ease_in_out_cubic(t);
                 DeckPoseData {
                     visible: true,
                     x_norm: lerp(dx, REST_DECK_X_NORM, eased),
                     y_norm: lerp(dy, REST_DECK_Y_NORM, eased),
+                    scale: lerp(DEAL_SCALE, 1.0, eased),
                 }
             }
             None => DeckPoseData {
                 visible: true,
                 x_norm: REST_DECK_X_NORM,
                 y_norm: REST_DECK_Y_NORM,
+                scale: 1.0,
             },
         }
     }
@@ -238,23 +261,14 @@ impl DealIntroSequencer {
                 };
                 let anim_elapsed = stage_t * anim.duration_secs();
 
-                let (pos_scale_x, pos_scale_y, card_scale, offset_x, offset_y) =
-                    match self.shuffle_style {
-                        ShuffleStyle::Riffle | ShuffleStyle::QuickCut => {
-                            (0.68, 0.68, 1.0, dx, dy)
-                        }
-                        ShuffleStyle::CasinoWash | ShuffleStyle::Grand => {
-                            let carry_t = ease_in_out_cubic(segment(stage_t, 0.86, 1.0));
-                            (
-                                0.92,
-                                0.88,
-                                1.0,
-                                lerp(0.0, dx, carry_t),
-                                lerp(0.0, dy, carry_t),
-                            )
-                        }
-                        ShuffleStyle::Off => return Vec::new(),
-                    };
+                let (pos_scale_x, pos_scale_y, offset_x, offset_y) = match self.shuffle_style {
+                    ShuffleStyle::Riffle | ShuffleStyle::QuickCut => (0.55, 0.55, dx, dy),
+                    ShuffleStyle::CasinoWash | ShuffleStyle::Grand => {
+                        let carry_t = ease_in_out_cubic(segment(stage_t, 0.86, 1.0));
+                        (0.92, 0.88, lerp(0.0, dx, carry_t), lerp(0.0, dy, carry_t))
+                    }
+                    ShuffleStyle::Off => return Vec::new(),
+                };
 
                 (0..anim.card_count())
                     .map(|idx| {
@@ -263,7 +277,7 @@ impl DealIntroSequencer {
                             x_norm: (tr.x / 430.0) * pos_scale_x + offset_x,
                             y_norm: (tr.y / 200.0) * pos_scale_y + offset_y,
                             rotation_deg: tr.rotation_deg,
-                            scale: tr.scale * card_scale,
+                            scale: tr.scale * DEAL_SCALE,
                             opacity: tr.opacity,
                         }
                     })
@@ -300,13 +314,13 @@ impl DealIntroSequencer {
                         x_norm,
                         y_norm,
                         rotation_deg,
-                        scale: 1.0,
+                        scale: DEAL_SCALE,
                         opacity: 1.0,
                     });
                 }
                 cards
             }
-            DealStage::PickUpAndParkDeck => {
+            DealStage::PickUpHands => {
                 let eased = ease_in_out_cubic(stage_t);
                 let mut cards = Vec::with_capacity(self.assignments.len());
 
@@ -329,12 +343,13 @@ impl DealIntroSequencer {
                         x_norm: lerp(lx, end_x, eased),
                         y_norm: lerp(ly, end_y, eased) - arch(stage_t) * 0.08,
                         rotation_deg: fan_deg,
-                        scale: lerp(1.0, end_scale, eased),
+                        scale: lerp(DEAL_SCALE, end_scale, eased),
                         opacity: fade_out,
                     });
                 }
                 cards
             }
+            DealStage::ParkDeckAndRevealSlots => Vec::new(),
         }
     }
 }
@@ -524,19 +539,27 @@ mod tests {
         intro.start(0, &[1, 2, 0], 3, Some(0), ShuffleStyle::Riffle);
 
         assert!(intro.is_active());
-        // During Riffle shuffle: 24 CardAnimation cards render and static deck is hidden.
+        // During Riffle shuffle: 24 CardAnimation cards render at DEAL_SCALE, slots hidden.
         assert!(intro.tick(0.25));
         assert!(!intro.deck_pose().visible);
+        assert_eq!(intro.board_slots_opacity(), 0.0);
         assert_eq!(intro.dealing_cards().len(), 24);
 
-        // Advance past riffle into deal pass, then pickup -> parks deck left of board.
+        // Advance past riffle into deal pass: deck is visible at DEAL_SCALE, slots still hidden.
         assert!(intro.tick(2.2));
         assert!(intro.deck_pose().visible);
+        assert_eq!(intro.deck_pose().scale, DEAL_SCALE);
+        assert_eq!(intro.board_slots_opacity(), 0.0);
+
+        // Advance through deal, pickup, and park -> deck parked at 1.0 scale, slots faded in.
+        intro.tick(2.0);
         intro.tick(2.0);
         intro.tick(2.0);
         assert!(!intro.is_active());
         assert!(intro.dealing_cards().is_empty());
         assert_eq!(intro.deck_pose().x_norm, REST_DECK_X_NORM);
+        assert_eq!(intro.deck_pose().scale, 1.0);
+        assert_eq!(intro.board_slots_opacity(), 1.0);
     }
 
     #[test]

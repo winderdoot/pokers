@@ -47,6 +47,7 @@ export component AppWindow inherits Window {
     in property <DeckPoseData> deck-pose;
     in property <[DealingCardData]> dealing-cards;
     in property <[BoardRevealCardData]> board-reveal-cards;
+    in property <float> board-slots-opacity: 1.0;
     in property <bool> deal-intro-active: false;
     in property <string> stage-title: "";
     in property <string> stage-prompt: "";
@@ -145,6 +146,7 @@ export component AppWindow inherits Window {
         deck-pose: root.deck-pose;
         dealing-cards: root.dealing-cards;
         board-reveal-cards: root.board-reveal-cards;
+        board-slots-opacity: root.board-slots-opacity;
         deal-intro-active: root.deal-intro-active;
         stage-title: root.stage-title;
         stage-prompt: root.stage-prompt;
