@@ -1,4 +1,4 @@
-import { Theme, CardData } from "theme.slint";
+import { Theme, UiAudio, CardData } from "theme.slint";
 import { PlayingCard } from "playing_card.slint";
 
 export component DeckViewerView inherits Rectangle {
@@ -51,7 +51,10 @@ export component DeckViewerView inherits Rectangle {
 
                     back-touch := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.back-to-launcher(); }
+                        clicked => {
+                            UiAudio.button-clicked();
+                            root.back-to-launcher();
+                        }
                     }
                 }
 
@@ -90,7 +93,10 @@ export component DeckViewerView inherits Rectangle {
 
                     show-touch := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.set-all-face-up(true); }
+                        clicked => {
+                            UiAudio.button-clicked();
+                            root.set-all-face-up(true);
+                        }
                     }
                 }
 
@@ -115,7 +121,10 @@ export component DeckViewerView inherits Rectangle {
 
                     hide-touch := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.set-all-face-up(false); }
+                        clicked => {
+                            UiAudio.button-clicked();
+                            root.set-all-face-up(false);
+                        }
                     }
                 }
             }

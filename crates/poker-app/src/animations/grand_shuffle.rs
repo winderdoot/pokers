@@ -2,6 +2,7 @@ use std::f32::consts::{PI, TAU};
 
 use super::easing::{arch, ease_in_out_cubic, ease_out_cubic, lerp, segment};
 use super::{CardAnimation, CardTransform};
+use crate::audio::SoundCue;
 
 const CARD_COUNT: usize = 24;
 const HALF_COUNT: usize = CARD_COUNT / 2;
@@ -20,6 +21,29 @@ const T_GATHER_END: f32 = 6.05;
 const T_CUT_END: f32 = 6.45;
 const T_RIFFLE_END: f32 = 7.25;
 const T_TOTAL: f32 = 7.55;
+
+const GRAND_SOUND_CUES: &[(f32, SoundCue)] = &[
+    // Spiral out into oval ring (0.00..1.65s)
+    (0.00, SoundCue::ShuffleSweep),
+    (0.45, SoundCue::CardDeal),
+    (0.95, SoundCue::ShuffleSweep),
+    (1.35, SoundCue::CardDeal),
+    // Two far-away ring swap waves (1.65..3.05s)
+    (1.68, SoundCue::ShuffleSweep),
+    (2.38, SoundCue::ShuffleSweep),
+    // Split ring into two flowing ribbon rows (3.05..3.95s)
+    (3.08, SoundCue::ShuffleSweep),
+    (3.52, SoundCue::ShuffleSweep),
+    // Two waves of in-row shuffling (3.95..5.35s)
+    (3.98, SoundCue::ShuffleSweep),
+    (4.68, SoundCue::ShuffleSweep),
+    // Gather into stack & cut (5.35..6.45s)
+    (5.40, SoundCue::ShuffleSweep),
+    (6.08, SoundCue::ShuffleSweep),
+    // Riffle-bridge flip (single riffle burst) & final stack square-up (6.45..7.55s)
+    (6.50, SoundCue::ShuffleRiffle),
+    (7.25, SoundCue::CardFlip),
+];
 
 /// Minimal deterministic xorshift64 PRNG (zero extra dependencies, reproducible in tests).
 struct Rng(u64);
@@ -274,6 +298,10 @@ impl CardAnimation for GrandShuffleAnimation {
 
     fn card_count(&self) -> usize {
         CARD_COUNT
+    }
+
+    fn sound_cues(&self) -> &'static [(f32, SoundCue)] {
+        GRAND_SOUND_CUES
     }
 
     fn sample(&self, card_index: usize, elapsed_secs: f32) -> CardTransform {

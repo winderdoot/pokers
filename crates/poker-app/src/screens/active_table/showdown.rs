@@ -3,6 +3,7 @@ use slint::SharedString;
 
 use crate::animations::easing;
 use crate::animations::timeline::{Stage, StageTimeline};
+use crate::audio::SoundCue;
 use crate::models::card::{card_to_slint_highlighted, empty_card_slot};
 use crate::models::options::PayoutPacing;
 use crate::models::seat::seat_orbit;
@@ -12,7 +13,7 @@ use crate::{FlyingChipData, PotData, ShowdownHandData};
 const PRESENT_CARDS_SECS: f32 = 0.65;
 const REVEAL_SEAT_SECS: f32 = 2.50;
 const WINNER_SPOTLIGHT_SECS: f32 = 2.50;
-const AWARD_POT_SECS: f32 = 2.50;
+const AWARD_POT_SECS: f32 = 1.50;
 
 /// RPG-style rarity tier communicating poker hand strength.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +142,10 @@ pub struct HandResolutionSequencer {
     timeline: StageTimeline<ResolutionStage>,
     showdown_entries: Vec<ShowdownEntry>,
     pot_steps: Vec<PotDescriptor>,
+    last_sound_stage: Option<usize>,
+    reveal_sound_stage: Option<usize>,
+    land_sound_stage: Option<usize>,
+    pending_sounds: Vec<SoundCue>,
 }
 
 impl HandResolutionSequencer {
@@ -148,6 +153,62 @@ impl HandResolutionSequencer {
         self.timeline.clear();
         self.showdown_entries.clear();
         self.pot_steps.clear();
+        self.last_sound_stage = None;
+        self.reveal_sound_stage = None;
+        self.land_sound_stage = None;
+        self.pending_sounds.clear();
+    }
+
+    pub fn drain_sounds(&mut self) -> Vec<SoundCue> {
+        std::mem::take(&mut self.pending_sounds)
+    }
+
+    fn emit_stage_sounds(&mut self) {
+        let Some((&stage, progress)) = self.timeline.current() else {
+            return;
+        };
+        let stage_idx = self.timeline.stage_index();
+
+        if self.last_sound_stage != Some(stage_idx) {
+            self.last_sound_stage = Some(stage_idx);
+            match stage {
+                ResolutionStage::PresentCards => {
+                    self.pending_sounds.push(SoundCue::ShowdownPresent);
+                }
+                ResolutionStage::RevealSeat { .. } => {
+                    // Fire the card flip snap immediately as `face_up` flips to `true` (t = 0.0).
+                    self.pending_sounds.push(SoundCue::CardFlip);
+                }
+                ResolutionStage::WinnerSpotlight => {
+                    self.pending_sounds.push(SoundCue::WinnerSpotlight);
+                }
+                ResolutionStage::AwardPot { .. } => {
+                    self.pending_sounds.push(SoundCue::PotAwardLaunch);
+                }
+                _ => {}
+            }
+        }
+
+        match stage {
+            ResolutionStage::RevealSeat { entry_index }
+                if progress >= 0.14 && self.reveal_sound_stage != Some(stage_idx) =>
+            {
+                self.reveal_sound_stage = Some(stage_idx);
+                let rarity = self
+                    .showdown_entries
+                    .get(entry_index)
+                    .map_or(0, |e| e.rarity.as_i32());
+                self.pending_sounds
+                    .push(SoundCue::showdown_reveal_for_rarity(rarity));
+            }
+            ResolutionStage::AwardPot { .. }
+                if progress >= 0.72 && self.land_sound_stage != Some(stage_idx) =>
+            {
+                self.land_sound_stage = Some(stage_idx);
+                self.pending_sounds.push(SoundCue::PotAwardLand);
+            }
+            _ => {}
+        }
     }
 
     pub fn start(
@@ -168,6 +229,11 @@ impl HandResolutionSequencer {
         self.showdown_entries = showdown_entries;
         self.pot_steps = pot_steps;
         self.timeline = StageTimeline::from_stages(stages);
+        self.last_sound_stage = None;
+        self.reveal_sound_stage = None;
+        self.land_sound_stage = None;
+        self.pending_sounds.clear();
+        self.emit_stage_sounds();
     }
 
     /// Updates pacing live for any upcoming stages in the currently active resolution.
@@ -202,12 +268,18 @@ impl HandResolutionSequencer {
 
     /// Advances the active timed stage by `dt_secs`. Returns `true` if still animating.
     pub fn tick(&mut self, dt_secs: f32) -> bool {
-        self.timeline.tick(dt_secs)
+        let running = self.timeline.tick(dt_secs);
+        self.emit_stage_sounds();
+        running
     }
 
     /// Advances past a click prompt or skips the current timed stage by one step.
     pub fn advance_on_click(&mut self) -> bool {
-        self.timeline.advance_on_click()
+        let advanced = self.timeline.advance_on_click();
+        if advanced {
+            self.emit_stage_sounds();
+        }
+        advanced
     }
 
     /// Compact key representing discrete UI milestones (stage transitions and
@@ -988,5 +1060,59 @@ mod tests {
         // Finishing RevealSeat(0) now pauses for click before RevealSeat(1).
         assert!(!seq.tick(REVEAL_SEAT_SECS + 0.1));
         assert!(seq.stage_banner().waiting_for_click);
+    }
+
+    #[test]
+    fn resolution_sequencer_emits_showdown_reveal_spotlight_and_payout_sounds() {
+        let holdem = TexasHoldem::no_limit();
+        let board = parse_cards("Ah Kh 9h 4c 2d");
+        let hole0 = parse_cards("Qh Jh"); // Flush (Epic -> High reveal)
+        let hole1 = parse_cards("Ac 3d"); // One Pair (Uncommon -> Low reveal)
+        let eval0 = holdem.evaluate_best_hand(&hole0, &board).unwrap();
+        let eval1 = holdem.evaluate_best_hand(&hole1, &board).unwrap();
+        let entries = vec![
+            ShowdownEntry::new(0, hole0, eval0.rank, eval0.best_five, &board),
+            ShowdownEntry::new(1, hole1, eval1.rank, eval1.best_five, &board),
+        ];
+        let names = vec!["Alice".into(), "Bob".into()];
+        let pots = vec![Pot {
+            amount: 400,
+            eligible_seats: vec![0, 1],
+        }];
+        let awards = vec![(0, vec![(0, 400)])];
+        let pot_steps = crate::screens::active_table::payouts::describe_pots(
+            &pots,
+            &names,
+            &awards,
+            true,
+            true,
+            &[0, 1],
+        );
+
+        let mut seq = HandResolutionSequencer::default();
+        seq.start(entries, pot_steps, PayoutPacing::AutoSlow);
+        let mut cues = seq.drain_sounds();
+
+        // Step through all timed and prompt stages until finished.
+        for _ in 0..400 {
+            if seq.is_finished() {
+                break;
+            }
+            if seq.stage_banner().waiting_for_click {
+                seq.advance_on_click();
+            } else {
+                seq.tick(0.1);
+            }
+            cues.extend(seq.drain_sounds());
+        }
+
+        assert!(seq.is_finished());
+        assert!(cues.contains(&SoundCue::ShowdownPresent));
+        assert!(cues.contains(&SoundCue::CardFlip));
+        assert!(cues.contains(&SoundCue::ShowdownRevealHigh));
+        assert!(cues.contains(&SoundCue::ShowdownRevealLow));
+        assert!(cues.contains(&SoundCue::WinnerSpotlight));
+        assert!(cues.contains(&SoundCue::PotAwardLaunch));
+        assert!(cues.contains(&SoundCue::PotAwardLand));
     }
 }

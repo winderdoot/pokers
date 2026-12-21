@@ -106,11 +106,42 @@ impl Default for BotThinkDelay {
     }
 }
 
+/// Master sound effects volume percentage (`0..=100`, where `0` is muted).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SoundVolume(u8);
+
+impl SoundVolume {
+    pub const DEFAULT: Self = Self(75);
+
+    pub fn from_i32(value: i32) -> Self {
+        Self(value.clamp(0, 100) as u8)
+    }
+
+    pub fn as_i32(self) -> i32 {
+        i32::from(self.0)
+    }
+
+    pub fn volume(self) -> f32 {
+        f32::from(self.0) / 100.0
+    }
+
+    pub fn is_muted(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl Default for SoundVolume {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// Shared user preferences editable from both the Launcher and Active Table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GameOptions {
     pub payout_pacing: PayoutPacing,
     pub shuffle_style: ShuffleStyle,
+    pub sound_volume: SoundVolume,
     pub bot_think_delay: BotThinkDelay,
 }
 
@@ -133,6 +164,12 @@ mod tests {
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Grand.as_i32()), ShuffleStyle::Grand);
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Off.as_i32()), ShuffleStyle::Off);
         assert_eq!(ShuffleStyle::from_i32(42), ShuffleStyle::Riffle);
+
+        assert_eq!(SoundVolume::from_i32(-10).as_i32(), 0);
+        assert!(SoundVolume::from_i32(0).is_muted());
+        assert_eq!(SoundVolume::from_i32(75).as_i32(), 75);
+        assert!(!SoundVolume::from_i32(75).is_muted());
+        assert_eq!(SoundVolume::from_i32(150).as_i32(), 100);
     }
 
     #[test]

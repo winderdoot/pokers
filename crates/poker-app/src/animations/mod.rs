@@ -5,6 +5,7 @@ pub mod riffle_shuffle;
 pub mod timeline;
 
 use crate::AnimatedCardData;
+use crate::audio::SoundCue;
 use crate::models::card::{RANKS, suit_symbol};
 use slint::SharedString;
 
@@ -44,6 +45,12 @@ pub trait CardAnimation {
     fn duration_secs(&self) -> f32;
     fn card_count(&self) -> usize;
     fn sample(&self, card_index: usize, elapsed_secs: f32) -> CardTransform;
+
+    /// Timed sound cues `(elapsed_secs, SoundCue)` synced to this animation's trajectories.
+    /// Consumed identically by both the Animation Viewer and Active Table.
+    fn sound_cues(&self) -> &'static [(f32, SoundCue)] {
+        &[]
+    }
 }
 
 /// Returns the catalog of prepared animations available to both the Animation Viewer

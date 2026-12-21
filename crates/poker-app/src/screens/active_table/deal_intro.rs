@@ -8,6 +8,7 @@ use crate::animations::grand_shuffle::GrandShuffleAnimation;
 use crate::animations::quick_cut::QuickCutAnimation;
 use crate::animations::riffle_shuffle::RiffleShuffleAnimation;
 use crate::animations::timeline::{Stage, StageTimeline};
+use crate::audio::SoundCue;
 use crate::models::card::card_to_slint;
 use crate::models::options::ShuffleStyle;
 use crate::models::seat::seat_orbit;
@@ -31,7 +32,7 @@ const BOARD_CARD_FLIGHT_SECS: f32 = 0.50;
 
 /// Resting position of the 72x102 deck directly to the left of the 5 community card slots.
 pub const REST_DECK_X_NORM: f32 = -0.64;
-pub const REST_DECK_Y_NORM: f32 = 0.105;
+pub const REST_DECK_Y_NORM: f32 = 0.08;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DealStage {
@@ -64,6 +65,10 @@ pub struct DealIntroSequencer {
     deal_total_secs: f32,
     speed_multiplier: f32,
     has_active_table: bool,
+    shuffle_cue_index: usize,
+    dealt_sound_count: usize,
+    pickup_sound_emitted: bool,
+    pending_sounds: Vec<SoundCue>,
 }
 
 impl DealIntroSequencer {
@@ -73,6 +78,14 @@ impl DealIntroSequencer {
         self.shuffle_anim = None;
         self.speed_multiplier = 1.0;
         self.has_active_table = false;
+        self.shuffle_cue_index = 0;
+        self.dealt_sound_count = 0;
+        self.pickup_sound_emitted = false;
+        self.pending_sounds.clear();
+    }
+
+    pub fn drain_sounds(&mut self) -> Vec<SoundCue> {
+        std::mem::take(&mut self.pending_sounds)
     }
 
     /// Starts the intro animation for a newly dealt hand.
@@ -113,6 +126,10 @@ impl DealIntroSequencer {
 
         self.assignments = assignments;
         self.deal_total_secs = deal_total_secs;
+        self.shuffle_cue_index = 0;
+        self.dealt_sound_count = 0;
+        self.pickup_sound_emitted = false;
+        self.pending_sounds.clear();
 
         let mut stages = Vec::new();
         self.shuffle_anim = match shuffle_style {
@@ -143,6 +160,14 @@ impl DealIntroSequencer {
             ShuffleStyle::Off => None,
         };
 
+        if let Some(anim) = self.shuffle_anim.as_ref() {
+            let cues = anim.sound_cues();
+            while self.shuffle_cue_index < cues.len() && cues[self.shuffle_cue_index].0 <= 0.0 {
+                self.pending_sounds.push(cues[self.shuffle_cue_index].1);
+                self.shuffle_cue_index += 1;
+            }
+        }
+
         if !self.assignments.is_empty() {
             stages.push(Stage::timed(DealStage::DealPass, deal_total_secs));
             stages.push(Stage::timed(DealStage::PickUpHands, PICKUP_HANDS_SECS));
@@ -157,9 +182,50 @@ impl DealIntroSequencer {
         self.timeline.is_animating()
     }
 
+    /// Returns `true` once `DealStage::PickUpHands` has finished (so the bottom hole dock and
+    /// opponent tucked cards should be shown immediately while the deck parks beside the board).
+    pub fn hands_picked_up(&self) -> bool {
+        !matches!(
+            self.timeline.current(),
+            Some((
+                DealStage::Shuffle | DealStage::DealPass | DealStage::PickUpHands,
+                _
+            ))
+        )
+    }
+
     /// Advances the intro animation by `dt_secs` (scaled by `speed_multiplier`).
     pub fn tick(&mut self, dt_secs: f32) -> bool {
-        self.timeline.tick(dt_secs * self.speed_multiplier)
+        let running = self.timeline.tick(dt_secs * self.speed_multiplier);
+        match self.timeline.current() {
+            Some((DealStage::Shuffle, stage_t)) => {
+                if let Some(anim) = self.shuffle_anim.as_ref() {
+                    let anim_elapsed = stage_t * anim.duration_secs();
+                    let cues = anim.sound_cues();
+                    while self.shuffle_cue_index < cues.len()
+                        && anim_elapsed >= cues[self.shuffle_cue_index].0
+                    {
+                        self.pending_sounds.push(cues[self.shuffle_cue_index].1);
+                        self.shuffle_cue_index += 1;
+                    }
+                }
+            }
+            Some((DealStage::DealPass, stage_t)) => {
+                let elapsed = stage_t * self.deal_total_secs;
+                while self.dealt_sound_count < self.assignments.len()
+                    && elapsed >= self.assignments[self.dealt_sound_count].launch_time
+                {
+                    self.pending_sounds.push(SoundCue::CardDeal);
+                    self.dealt_sound_count += 1;
+                }
+            }
+            Some((DealStage::PickUpHands, _)) if !self.pickup_sound_emitted => {
+                self.pending_sounds.push(SoundCue::CardPickup);
+                self.pickup_sound_emitted = true;
+            }
+            _ => {}
+        }
+        running
     }
 
     /// First click speeds up playback (`3×`); second click skips straight to active play.
@@ -337,14 +403,20 @@ impl DealIntroSequencer {
                     };
 
                     let fan_deg = if a.card_slot == 0 { -8.0 } else { 8.0 };
-                    let fade_out = 1.0 - segment(stage_t, 0.68, 1.0);
+                    // Keep the viewer's cards fully opaque all the way into the bottom hole dock
+                    // so they hand off seamlessly on the exact frame `PickUpHands` ends.
+                    let opacity = if is_viewer {
+                        1.0
+                    } else {
+                        1.0 - segment(stage_t, 0.68, 1.0)
+                    };
 
                     cards.push(DealingCardData {
                         x_norm: lerp(lx, end_x, eased),
                         y_norm: lerp(ly, end_y, eased) - arch(stage_t) * 0.08,
                         rotation_deg: fan_deg,
                         scale: lerp(DEAL_SCALE, end_scale, eased),
-                        opacity: fade_out,
+                        opacity,
                     });
                 }
                 cards
@@ -369,6 +441,8 @@ pub struct BoardRevealSequencer {
     elapsed: f32,
     total_duration: f32,
     landed_count: usize,
+    launched_sound_count: usize,
+    pending_sounds: Vec<SoundCue>,
 }
 
 impl BoardRevealSequencer {
@@ -377,6 +451,12 @@ impl BoardRevealSequencer {
         self.elapsed = 0.0;
         self.total_duration = 0.0;
         self.landed_count = 0;
+        self.launched_sound_count = 0;
+        self.pending_sounds.clear();
+    }
+
+    pub fn drain_sounds(&mut self) -> Vec<SoundCue> {
+        std::mem::take(&mut self.pending_sounds)
     }
 
     /// Queues a newly dealt street's cards starting at `start_slot` (`0` for Flop, `3` for Turn, `4` for River).
@@ -390,6 +470,7 @@ impl BoardRevealSequencer {
             self.pending.clear();
             self.elapsed = 0.0;
             self.total_duration = 0.0;
+            self.launched_sound_count = 0;
             0.0
         };
 
@@ -401,6 +482,14 @@ impl BoardRevealSequencer {
                 launch_time,
             });
             self.total_duration = self.total_duration.max(launch_time + BOARD_CARD_FLIGHT_SECS);
+        }
+
+        // Fire the first card's deal sound immediately if it launches at t = 0.
+        while self.launched_sound_count < self.pending.len()
+            && self.elapsed >= self.pending[self.launched_sound_count].launch_time
+        {
+            self.pending_sounds.push(SoundCue::CardDeal);
+            self.launched_sound_count += 1;
         }
     }
 
@@ -426,6 +515,13 @@ impl BoardRevealSequencer {
         let prev_landed = self.landed_count;
         self.elapsed += dt_secs;
 
+        while self.launched_sound_count < self.pending.len()
+            && self.elapsed >= self.pending[self.launched_sound_count].launch_time
+        {
+            self.pending_sounds.push(SoundCue::CardDeal);
+            self.launched_sound_count += 1;
+        }
+
         let mut max_landed = self.landed_count;
         for item in &self.pending {
             if self.elapsed >= item.launch_time + BOARD_CARD_FLIGHT_SECS {
@@ -434,9 +530,16 @@ impl BoardRevealSequencer {
         }
         self.landed_count = max_landed;
 
+        if self.landed_count > prev_landed {
+            for _ in prev_landed..self.landed_count {
+                self.pending_sounds.push(SoundCue::CardFlip);
+            }
+        }
+
         let still_running = self.elapsed < self.total_duration;
         if !still_running {
             self.pending.clear();
+            self.launched_sound_count = 0;
         }
         (still_running, self.landed_count != prev_landed || !still_running)
     }
@@ -550,12 +653,20 @@ mod tests {
         assert!(intro.deck_pose().visible);
         assert_eq!(intro.deck_pose().scale, DEAL_SCALE);
         assert_eq!(intro.board_slots_opacity(), 0.0);
+        assert!(!intro.hands_picked_up());
 
-        // Advance through deal, pickup, and park -> deck parked at 1.0 scale, slots faded in.
-        intro.tick(2.0);
-        intro.tick(2.0);
+        // Advance through deal and pickup into ParkDeckAndRevealSlots:
+        // hands are already picked up (hole dock visible) while deck is still parking.
+        while intro.is_active() && !intro.hands_picked_up() {
+            intro.tick(0.05);
+        }
+        assert!(intro.hands_picked_up());
+        assert!(intro.is_active(), "deck should still be parking after hands are picked up");
+
+        // Finish parking -> deck parked at 1.0 scale, slots faded in.
         intro.tick(2.0);
         assert!(!intro.is_active());
+        assert!(intro.hands_picked_up());
         assert!(intro.dealing_cards().is_empty());
         assert_eq!(intro.deck_pose().x_norm, REST_DECK_X_NORM);
         assert_eq!(intro.deck_pose().scale, 1.0);
@@ -652,5 +763,71 @@ mod tests {
         let three_way = build_table_markers(0, Some(1), Some(2), 3);
         assert_eq!(three_way[0].tangent_offset_px, 0.0);
         assert_eq!(three_way[1].tangent_offset_px, 0.0);
+    }
+
+    #[test]
+    fn deal_intro_and_board_reveal_emit_expected_sound_cues() {
+        use poker_engine::{Rank, Suit};
+
+        // CasinoWash emits trajectory ShuffleSweep cues, 6 CardDeal cues, and CardPickup.
+        let mut wash = DealIntroSequencer::default();
+        wash.start(0, &[1, 2, 0], 3, Some(0), ShuffleStyle::CasinoWash);
+        let mut cues = wash.drain_sounds();
+        while wash.is_active() {
+            wash.tick(0.05);
+            cues.extend(wash.drain_sounds());
+        }
+        assert_eq!(cues.first(), Some(&SoundCue::ShuffleSweep));
+        assert!(
+            cues.iter().filter(|&&c| c == SoundCue::ShuffleSweep).count() >= 4,
+            "CasinoWash should emit multiple trajectory ShuffleSweep cues"
+        );
+        assert_eq!(
+            cues.iter().filter(|&&c| c == SoundCue::CardDeal).count(),
+            6,
+            "3 players x 2 hole cards should emit 6 CardDeal cues"
+        );
+        assert!(cues.contains(&SoundCue::CardPickup));
+
+        // Riffle emits exactly 2 ShuffleRiffle bursts (one per pass); QuickCut stays silent for now.
+        let mut riffle = DealIntroSequencer::default();
+        riffle.start(0, &[1, 0], 2, Some(0), ShuffleStyle::Riffle);
+        let mut riffle_cues = riffle.drain_sounds();
+        while riffle.is_active() {
+            riffle.tick(0.05);
+            riffle_cues.extend(riffle.drain_sounds());
+        }
+        assert_eq!(
+            riffle_cues
+                .iter()
+                .filter(|&&c| c == SoundCue::ShuffleRiffle)
+                .count(),
+            2
+        );
+
+        let mut cut = DealIntroSequencer::default();
+        cut.start(0, &[1, 0], 2, Some(0), ShuffleStyle::QuickCut);
+        assert!(cut.drain_sounds().is_empty());
+
+        let mut rev = BoardRevealSequencer::default();
+        let flop = [
+            Card::new(Rank::Ace, Suit::Spades),
+            Card::new(Rank::King, Suit::Hearts),
+            Card::new(Rank::Queen, Suit::Diamonds),
+        ];
+        rev.enqueue_street(0, &flop);
+        let mut board_cues = rev.drain_sounds();
+        while rev.is_active() {
+            rev.tick(0.05);
+            board_cues.extend(rev.drain_sounds());
+        }
+        assert_eq!(
+            board_cues.iter().filter(|&&c| c == SoundCue::CardDeal).count(),
+            3
+        );
+        assert_eq!(
+            board_cues.iter().filter(|&&c| c == SoundCue::CardFlip).count(),
+            3
+        );
     }
 }

@@ -1,4 +1,4 @@
-import { Theme, PotData } from "theme.slint";
+import { Theme, UiAudio, PotData } from "theme.slint";
 
 export component PotPill inherits Rectangle {
     in property <PotData> pot;
@@ -62,7 +62,10 @@ export component PotPill inherits Rectangle {
 
     touch := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => {
+            UiAudio.button-clicked();
+            root.clicked();
+        }
     }
 }
 

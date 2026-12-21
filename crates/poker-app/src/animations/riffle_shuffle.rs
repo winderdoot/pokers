@@ -1,9 +1,16 @@
 use super::easing::{arch, ease_in_out_cubic, ease_out_cubic, lerp, segment};
 use super::{CardAnimation, CardTransform};
+use crate::audio::SoundCue;
 
 const DECK_VISUAL_CARDS: usize = 24;
 const PASS_DURATION: f32 = 1.35;
 const PASS_COUNT: usize = 2;
+
+/// Two riffle bursts synced to the staggered interleave phase of each pass (0.32s and 1.67s).
+const RIFFLE_SOUND_CUES: &[(f32, SoundCue)] = &[
+    (0.32, SoundCue::ShuffleRiffle),
+    (PASS_DURATION + 0.32, SoundCue::ShuffleRiffle),
+];
 
 /// Two-pass casino riffle shuffle: splits the deck into left/right packets,
 /// interleaves cards in staggered arcs, and squares the deck back into a stack.
@@ -127,6 +134,10 @@ impl CardAnimation for RiffleShuffleAnimation {
 
     fn card_count(&self) -> usize {
         self.card_count
+    }
+
+    fn sound_cues(&self) -> &'static [(f32, SoundCue)] {
+        RIFFLE_SOUND_CUES
     }
 
     fn sample(&self, card_index: usize, elapsed_secs: f32) -> CardTransform {

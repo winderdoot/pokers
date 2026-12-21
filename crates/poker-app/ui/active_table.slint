@@ -1,5 +1,5 @@
 import { Slider } from "std-widgets.slint";
-import { Theme, SeatData, CardData, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
+import { Theme, UiAudio, SeatData, CardData, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
 import { PlayingCard } from "playing_card.slint";
 import { PokerTableSurface } from "poker_table.slint";
 import { TableSeatBadge } from "seat_badge.slint";
@@ -38,6 +38,7 @@ component SmallToolbarButton inherits Rectangle {
         mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             if root.enabled {
+                UiAudio.button-clicked();
                 root.clicked();
             }
         }
@@ -69,6 +70,7 @@ component PresetChipButton inherits Rectangle {
         mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             if root.enabled {
+                UiAudio.button-clicked();
                 root.clicked();
             }
         }
@@ -129,6 +131,7 @@ export component ActiveTableView inherits Rectangle {
     callback select-pot(int);
     callback advance-stage();
     callback speed-up-deal();
+    callback hole-cards-flipped();
     callback open-options();
 
     background: Theme.bg-dark;
@@ -431,7 +434,10 @@ export component ActiveTableView inherits Rectangle {
                 card-scale: self.hovered ? 1.13 : (hand-dock.any-hovered ? 1.06 : 1.0);
 
                 animate y { duration: 160ms; easing: ease-out; }
-                clicked => { root.hole-revealed = !root.hole-revealed; }
+                clicked => {
+                    root.hole-revealed = !root.hole-revealed;
+                    root.hole-cards-flipped();
+                }
             }
 
             right-card := PlayingCard {
@@ -448,7 +454,10 @@ export component ActiveTableView inherits Rectangle {
                 card-scale: self.hovered ? 1.13 : (hand-dock.any-hovered ? 1.06 : 1.0);
 
                 animate y { duration: 160ms; easing: ease-out; }
-                clicked => { root.hole-revealed = !root.hole-revealed; }
+                clicked => {
+                    root.hole-revealed = !root.hole-revealed;
+                    root.hole-cards-flipped();
+                }
             }
         }
 
@@ -546,6 +555,7 @@ export component ActiveTableView inherits Rectangle {
                             mouse-cursor: (root.actions-enabled && root.can-fold) ? pointer : default;
                             clicked => {
                                 if root.actions-enabled && root.can-fold {
+                                    UiAudio.button-clicked();
                                     root.action-fold();
                                 }
                             }
@@ -576,6 +586,7 @@ export component ActiveTableView inherits Rectangle {
                             mouse-cursor: (root.actions-enabled && (root.can-check || root.call-amount > 0)) ? pointer : default;
                             clicked => {
                                 if root.actions-enabled && (root.can-check || root.call-amount > 0) {
+                                    UiAudio.button-clicked();
                                     root.action-check-or-call();
                                 }
                             }
@@ -606,6 +617,7 @@ export component ActiveTableView inherits Rectangle {
                             mouse-cursor: (root.actions-enabled && root.can-bet-or-raise) ? pointer : default;
                             clicked => {
                                 if root.actions-enabled && root.can-bet-or-raise {
+                                    UiAudio.button-clicked();
                                     root.action-bet-or-raise(round(root.raise-amount));
                                 }
                             }

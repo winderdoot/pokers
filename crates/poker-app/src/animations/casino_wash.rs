@@ -2,9 +2,18 @@ use std::f32::consts::TAU;
 
 use super::easing::{arch, ease_in_out_cubic, ease_out_cubic, lerp, segment};
 use super::{CardAnimation, CardTransform};
+use crate::audio::SoundCue;
 
 const DECK_VISUAL_CARDS: usize = 24;
 const TOTAL_DURATION: f32 = 2.15;
+
+const WASH_SOUND_CUES: &[(f32, SoundCue)] = &[
+    (0.00, SoundCue::ShuffleSweep),
+    (0.55, SoundCue::ShuffleSweep),
+    (1.05, SoundCue::ShuffleSweep),
+    (1.50, SoundCue::ShuffleSweep),
+    (1.98, SoundCue::CardFlip),
+];
 
 /// Classic poker-room "wash" scramble: fans cards outward into a loose circular
 /// scatter on the felt, swirls inner and outer rings in opposite directions,
@@ -70,6 +79,10 @@ impl CardAnimation for CasinoWashAnimation {
 
     fn card_count(&self) -> usize {
         self.card_count
+    }
+
+    fn sound_cues(&self) -> &'static [(f32, SoundCue)] {
+        WASH_SOUND_CUES
     }
 
     fn sample(&self, card_index: usize, elapsed_secs: f32) -> CardTransform {

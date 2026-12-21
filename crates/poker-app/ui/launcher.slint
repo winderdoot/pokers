@@ -1,4 +1,4 @@
-import { Theme } from "theme.slint";
+import { Theme, UiAudio } from "theme.slint";
 import { PlayingCard } from "playing_card.slint";
 
 component FeltShowcase inherits Rectangle {
@@ -229,7 +229,10 @@ export component LauncherView inherits Rectangle {
 
                         cta-touch := TouchArea {
                             mouse-cursor: pointer;
-                            clicked => { root.play-table(); }
+                            clicked => {
+                                UiAudio.button-clicked();
+                                root.play-table();
+                            }
                         }
                     }
                 }
@@ -282,7 +285,10 @@ export component LauncherView inherits Rectangle {
 
                     deck-touch := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.open-deck-viewer(); }
+                        clicked => {
+                            UiAudio.button-clicked();
+                            root.open-deck-viewer();
+                        }
                     }
                 }
 
@@ -329,7 +335,10 @@ export component LauncherView inherits Rectangle {
 
                     anim-touch := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.open-animation-viewer(); }
+                        clicked => {
+                            UiAudio.button-clicked();
+                            root.open-animation-viewer();
+                        }
                     }
                 }
 
@@ -376,7 +385,10 @@ export component LauncherView inherits Rectangle {
 
                     opt-touch := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.open-options(); }
+                        clicked => {
+                            UiAudio.button-clicked();
+                            root.open-options();
+                        }
                     }
                 }
             }

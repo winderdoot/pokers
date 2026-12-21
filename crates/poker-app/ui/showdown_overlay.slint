@@ -170,9 +170,9 @@ export component WinnerSpotlightBanner inherits Rectangle {
     border-radius: 16px;
     background: @linear-gradient(135deg, #1b1708f2 0%, #0f1724f2 100%);
     border-width: 2px;
-    border-color: Theme.rarity-mythic;
-    drop-shadow-blur: 24px + root.pulse * 18px;
-    drop-shadow-color: #facc15aa;
+    border-color: root.pulse > 0.5 ? #fde047 : Theme.rarity-mythic;
+    drop-shadow-blur: 28px;
+    drop-shadow-color: root.pulse > 0.5 ? #facc15cc : #facc1577;
 
     VerticalLayout {
         padding-left: 24px;

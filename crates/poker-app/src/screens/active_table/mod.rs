@@ -15,10 +15,11 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
+use crate::audio::{SoundCue, SoundEngine};
 use crate::models::card::{
     card_to_slint, card_to_slint_highlighted, empty_card_slot, format_card_pretty,
 };
-use crate::models::options::{GameOptions, PayoutPacing, ShuffleStyle};
+use crate::models::options::{GameOptions, PayoutPacing, ShuffleStyle, SoundVolume};
 use crate::models::seat::{DEFAULT_STARTING_CHIPS, SeatRole, SeatRoster};
 use crate::screens::active_table::deal_intro::{
     BoardRevealSequencer, DealIntroSequencer, build_table_markers,
@@ -89,6 +90,7 @@ pub struct ActiveTableState {
     deal_intro: DealIntroSequencer,
     board_reveal: BoardRevealSequencer,
     resolution: HandResolutionSequencer,
+    pending_sounds: Vec<SoundCue>,
 }
 
 impl ActiveTableState {
@@ -112,6 +114,7 @@ impl ActiveTableState {
             deal_intro: DealIntroSequencer::default(),
             board_reveal: BoardRevealSequencer::default(),
             resolution: HandResolutionSequencer::default(),
+            pending_sounds: Vec::new(),
         }
     }
 
@@ -136,7 +139,17 @@ impl ActiveTableState {
             deal_intro: DealIntroSequencer::default(),
             board_reveal: BoardRevealSequencer::default(),
             resolution: HandResolutionSequencer::default(),
+            pending_sounds: Vec::new(),
         }
+    }
+
+    /// Drains all queued sound cues from table events and active animation sequencers.
+    pub fn drain_sounds(&mut self) -> Vec<SoundCue> {
+        let mut out = std::mem::take(&mut self.pending_sounds);
+        out.extend(self.deal_intro.drain_sounds());
+        out.extend(self.board_reveal.drain_sounds());
+        out.extend(self.resolution.drain_sounds());
+        out
     }
 
     /// Starts a fresh Sit-and-Go tournament using the configured `roster`, and deals Hand #1.
@@ -268,12 +281,15 @@ impl ActiveTableState {
     /// perform a minimal in-place animation update when `discrete_state_changed` is `false`.
     pub fn tick_animations(&mut self, dt_secs: f32, roster: &mut SeatRoster) -> (bool, bool) {
         if self.deal_intro.is_active() {
+            let prev_picked_up = self.deal_intro.hands_picked_up();
             self.deal_intro.tick(dt_secs);
             let deal_finished = !self.deal_intro.is_active();
-            if deal_finished {
+            let hands_just_picked_up = !prev_picked_up && self.deal_intro.hands_picked_up();
+            let discrete_changed = deal_finished || hands_just_picked_up;
+            if discrete_changed {
                 self.sync_roster(roster);
             }
-            return (self.is_animating(), deal_finished);
+            return (self.is_animating(), discrete_changed);
         }
 
         if self.board_reveal.is_active() {
@@ -617,8 +633,8 @@ impl ActiveTableState {
     }
 
     pub fn hole_dock(&self) -> (bool, String, CardData, CardData) {
-        // Hide the bottom hole dock during the deal intro or while enlarged showdown cards are on the felt.
-        if self.deal_intro.is_active() || self.resolution.has_showdown_cards() {
+        // Hide the bottom hole dock until `PickUpHands` finishes, or while enlarged showdown cards are on the felt.
+        if !self.deal_intro.hands_picked_up() || self.resolution.has_showdown_cards() {
             return (false, String::new(), empty_card_slot(), empty_card_slot());
         }
         let Some(table) = self.table.as_ref() else {
@@ -685,7 +701,7 @@ impl ActiveTableState {
             ui_seat.is_dealer = view.dealer == i;
             ui_seat.is_active = !dealing_busy && acting == Some(i);
             ui_seat.is_thinking = !dealing_busy && acting == Some(i) && ui_seat.role.is_bot();
-            ui_seat.has_cards = !self.deal_intro.is_active()
+            ui_seat.has_cards = self.deal_intro.hands_picked_up()
                 && matches!(ps.status, SeatStatus::Active | SeatStatus::AllIn)
                 && (self.board_reveal.is_active() || !showdown_seats.contains(&i));
             ui_seat.is_pot_eligible = eligible_highlight.contains(&i);
@@ -783,6 +799,18 @@ impl ActiveTableState {
                     chips_committed,
                     is_all_in,
                 } => {
+                    let cue = if *is_all_in {
+                        SoundCue::ActionAllIn
+                    } else {
+                        match action {
+                            PlayerAction::Fold => SoundCue::CardFold,
+                            PlayerAction::Check => SoundCue::ActionCheck,
+                            PlayerAction::Call => SoundCue::ActionCall,
+                            PlayerAction::Bet(_) | PlayerAction::Raise(_) => SoundCue::ActionRaise,
+                        }
+                    };
+                    self.pending_sounds.push(cue);
+
                     let badge = if *is_all_in {
                         format!("All-In (${chips_committed})")
                     } else {
@@ -1108,6 +1136,7 @@ fn start_animation_timer_if_needed(
     models: &Rc<ActiveTableUiModels>,
     roster: &Rc<RefCell<SeatRoster>>,
     state: &Rc<RefCell<ActiveTableState>>,
+    sound: &Rc<SoundEngine>,
 ) {
     if !state.borrow().is_animating() {
         animation_timer.stop();
@@ -1121,6 +1150,7 @@ fn start_animation_timer_if_needed(
     let models = models.clone();
     let roster = roster.clone();
     let state = state.clone();
+    let sound = sound.clone();
 
     animation_timer.start(
         TimerMode::Repeated,
@@ -1133,11 +1163,14 @@ fn start_animation_timer_if_needed(
                 *prev = now;
                 dt
             };
-            let (still_running, discrete_changed) = {
+            let (still_running, discrete_changed, cues) = {
                 let mut roster_mut = roster.borrow_mut();
                 let mut state_mut = state.borrow_mut();
-                state_mut.tick_animations(dt, &mut roster_mut)
+                let (running, changed) = state_mut.tick_animations(dt, &mut roster_mut);
+                let cues = state_mut.drain_sounds();
+                (running, changed, cues)
             };
+            sound.play_all(cues);
             if let Some(ui) = ui_weak.upgrade() {
                 if discrete_changed {
                     sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
@@ -1157,6 +1190,7 @@ fn start_animation_timer_if_needed(
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
             }
         },
@@ -1171,6 +1205,7 @@ fn schedule_bot_timer_if_needed(
     models: &Rc<ActiveTableUiModels>,
     roster: &Rc<RefCell<SeatRoster>>,
     state: &Rc<RefCell<ActiveTableState>>,
+    sound: &Rc<SoundEngine>,
 ) {
     if !state.borrow().is_bots_turn() {
         bot_timer.stop();
@@ -1183,17 +1218,21 @@ fn schedule_bot_timer_if_needed(
     let models = models.clone();
     let roster = roster.clone();
     let state = state.clone();
+    let sound = sound.clone();
 
     let delay = state.borrow_mut().sample_bot_delay();
     bot_timer.start(
         TimerMode::SingleShot,
         delay,
         move || {
-            let stepped = {
+            let (stepped, cues) = {
                 let mut roster_mut = roster.borrow_mut();
                 let mut state_mut = state.borrow_mut();
-                state_mut.step_one_bot(&mut roster_mut)
+                let stepped = state_mut.step_one_bot(&mut roster_mut);
+                let cues = state_mut.drain_sounds();
+                (stepped, cues)
             };
+            sound.play_all(cues);
             if stepped && let Some(ui) = ui_weak.upgrade() {
                 sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
             }
@@ -1204,6 +1243,7 @@ fn schedule_bot_timer_if_needed(
                 &models,
                 &roster,
                 &state,
+                &sound,
             );
             schedule_bot_timer_if_needed(
                 &bot_timer_clone,
@@ -1212,6 +1252,7 @@ fn schedule_bot_timer_if_needed(
                 &models,
                 &roster,
                 &state,
+                &sound,
             );
         },
     );
@@ -1223,17 +1264,23 @@ pub struct ActiveTableController {
     options: Rc<RefCell<GameOptions>>,
     state: Rc<RefCell<ActiveTableState>>,
     ui_models: Rc<ActiveTableUiModels>,
+    sound: Rc<SoundEngine>,
     bot_timer: Rc<Timer>,
     resolution_timer: Rc<Timer>,
 }
 
 impl ActiveTableController {
-    pub fn new(roster: Rc<RefCell<SeatRoster>>, options: Rc<RefCell<GameOptions>>) -> Self {
+    pub fn new(
+        roster: Rc<RefCell<SeatRoster>>,
+        options: Rc<RefCell<GameOptions>>,
+        sound: Rc<SoundEngine>,
+    ) -> Self {
         Self {
             roster,
             state: Rc::new(RefCell::new(ActiveTableState::new(options.clone()))),
             options,
             ui_models: Rc::new(ActiveTableUiModels::new()),
+            sound,
             bot_timer: Rc::new(Timer::default()),
             resolution_timer: Rc::new(Timer::default()),
         }
@@ -1243,6 +1290,7 @@ impl ActiveTableController {
         self.ui_models.bind_to_ui(ui);
         ui.set_payout_pacing(self.options.borrow().payout_pacing.as_i32());
         ui.set_shuffle_style(self.options.borrow().shuffle_style.as_i32());
+        ui.set_sound_volume(self.options.borrow().sound_volume.as_i32());
         sync_active_table_to_ui(
             ui,
             &self.ui_models,
@@ -1257,16 +1305,19 @@ impl ActiveTableController {
             let options = self.options.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
+            let sound = self.sound.clone();
             let bot_timer = self.bot_timer.clone();
             let resolution_timer = self.resolution_timer.clone();
             ui.on_set_payout_pacing(move |mode| {
                 let pacing = PayoutPacing::from_i32(mode);
                 options.borrow_mut().payout_pacing = pacing;
-                {
+                let cues = {
                     let mut roster_mut = roster.borrow_mut();
                     let mut state_mut = state.borrow_mut();
                     state_mut.apply_pacing_change(pacing, &mut roster_mut);
-                }
+                    state_mut.drain_sounds()
+                };
+                sound.play_all(cues);
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_payout_pacing(pacing.as_i32());
                     sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
@@ -1278,6 +1329,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
             });
         }
@@ -1295,22 +1347,49 @@ impl ActiveTableController {
             });
         }
 
+        // Options: Sound Effects Volume Slider (0..=100)
+        {
+            let ui_weak = ui.as_weak();
+            let options = self.options.clone();
+            let sound = self.sound.clone();
+            ui.on_set_sound_volume(move |percent| {
+                let vol = SoundVolume::from_i32(percent);
+                options.borrow_mut().sound_volume = vol;
+                sound.set_muted(vol.is_muted());
+                sound.set_volume(vol.volume());
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_sound_volume(vol.as_i32());
+                }
+            });
+        }
+
+        // Local player flipped/hid their hole cards in the bottom dock
+        {
+            let sound = self.sound.clone();
+            ui.on_hole_cards_flipped(move || {
+                sound.play(SoundCue::CardFlip);
+            });
+        }
+
         // Start Table: initializes a live poker-engine Table from the configured SeatRoster
         {
             let ui_weak = ui.as_weak();
             let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
+            let sound = self.sound.clone();
             let bot_timer = self.bot_timer.clone();
             let resolution_timer = self.resolution_timer.clone();
             ui.on_start_table(move || {
                 bot_timer.stop();
                 resolution_timer.stop();
-                {
+                let cues = {
                     let mut roster_mut = roster.borrow_mut();
                     let mut state_mut = state.borrow_mut();
                     state_mut.start_new_session(&mut roster_mut);
-                }
+                    state_mut.drain_sounds()
+                };
+                sound.play_all(cues);
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_hole_revealed(false);
                     sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
@@ -1322,6 +1401,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
                 schedule_bot_timer_if_needed(
                     &bot_timer,
@@ -1330,6 +1410,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
             });
         }
@@ -1340,16 +1421,19 @@ impl ActiveTableController {
             let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
+            let sound = self.sound.clone();
             let bot_timer = self.bot_timer.clone();
             let resolution_timer = self.resolution_timer.clone();
             ui.on_next_hand(move || {
                 bot_timer.stop();
                 resolution_timer.stop();
-                {
+                let cues = {
                     let mut roster_mut = roster.borrow_mut();
                     let mut state_mut = state.borrow_mut();
                     state_mut.start_next_hand(&mut roster_mut);
-                }
+                    state_mut.drain_sounds()
+                };
+                sound.play_all(cues);
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_hole_revealed(false);
                     sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
@@ -1361,6 +1445,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
                 schedule_bot_timer_if_needed(
                     &bot_timer,
@@ -1369,6 +1454,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
             });
         }
@@ -1379,14 +1465,18 @@ impl ActiveTableController {
             let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
+            let sound = self.sound.clone();
             let bot_timer = self.bot_timer.clone();
             let resolution_timer = self.resolution_timer.clone();
             ui.on_speed_up_deal(move || {
-                let handled = {
+                let (handled, cues) = {
                     let mut roster_mut = roster.borrow_mut();
                     let mut state_mut = state.borrow_mut();
-                    state_mut.speed_up_deal_on_click(&mut roster_mut)
+                    let handled = state_mut.speed_up_deal_on_click(&mut roster_mut);
+                    let cues = state_mut.drain_sounds();
+                    (handled, cues)
                 };
+                sound.play_all(cues);
                 if handled && let Some(ui) = ui_weak.upgrade() {
                     sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
                 }
@@ -1397,6 +1487,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
                 schedule_bot_timer_if_needed(
                     &bot_timer,
@@ -1405,6 +1496,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
             });
         }
@@ -1415,14 +1507,18 @@ impl ActiveTableController {
             let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
+            let sound = self.sound.clone();
             let bot_timer = self.bot_timer.clone();
             let resolution_timer = self.resolution_timer.clone();
             ui.on_advance_stage(move || {
-                let advanced = {
+                let (advanced, cues) = {
                     let mut roster_mut = roster.borrow_mut();
                     let mut state_mut = state.borrow_mut();
-                    state_mut.advance_resolution_on_click(&mut roster_mut)
+                    let advanced = state_mut.advance_resolution_on_click(&mut roster_mut);
+                    let cues = state_mut.drain_sounds();
+                    (advanced, cues)
                 };
+                sound.play_all(cues);
                 if advanced && let Some(ui) = ui_weak.upgrade() {
                     sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
                 }
@@ -1433,6 +1529,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
             });
         }
@@ -1464,14 +1561,19 @@ impl ActiveTableController {
             let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
+            let sound = self.sound.clone();
             let bot_timer = self.bot_timer.clone();
             let resolution_timer = self.resolution_timer.clone();
             ui.on_action_fold(move || {
-                let viewer_changed = {
+                let (viewer_changed, cues) = {
                     let mut roster_mut = roster.borrow_mut();
                     let mut state_mut = state.borrow_mut();
-                    state_mut.submit_human_action(PlayerAction::Fold, &mut roster_mut)
+                    let changed =
+                        state_mut.submit_human_action(PlayerAction::Fold, &mut roster_mut);
+                    let cues = state_mut.drain_sounds();
+                    (changed, cues)
                 };
+                sound.play_all(cues);
                 if let Some(ui) = ui_weak.upgrade() {
                     if viewer_changed {
                         ui.set_hole_revealed(false);
@@ -1485,6 +1587,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
                 schedule_bot_timer_if_needed(
                     &bot_timer,
@@ -1493,6 +1596,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
             });
         }
@@ -1503,14 +1607,18 @@ impl ActiveTableController {
             let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
+            let sound = self.sound.clone();
             let bot_timer = self.bot_timer.clone();
             let resolution_timer = self.resolution_timer.clone();
             ui.on_action_check_or_call(move || {
-                let viewer_changed = {
+                let (viewer_changed, cues) = {
                     let mut roster_mut = roster.borrow_mut();
                     let mut state_mut = state.borrow_mut();
-                    state_mut.submit_check_or_call(&mut roster_mut)
+                    let changed = state_mut.submit_check_or_call(&mut roster_mut);
+                    let cues = state_mut.drain_sounds();
+                    (changed, cues)
                 };
+                sound.play_all(cues);
                 if let Some(ui) = ui_weak.upgrade() {
                     if viewer_changed {
                         ui.set_hole_revealed(false);
@@ -1524,6 +1632,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
                 schedule_bot_timer_if_needed(
                     &bot_timer,
@@ -1532,6 +1641,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
             });
         }
@@ -1542,14 +1652,19 @@ impl ActiveTableController {
             let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
+            let sound = self.sound.clone();
             let bot_timer = self.bot_timer.clone();
             let resolution_timer = self.resolution_timer.clone();
             ui.on_action_bet_or_raise(move |amount| {
-                let viewer_changed = {
+                let (viewer_changed, cues) = {
                     let mut roster_mut = roster.borrow_mut();
                     let mut state_mut = state.borrow_mut();
-                    state_mut.submit_bet_or_raise(amount.max(0) as u64, &mut roster_mut)
+                    let changed =
+                        state_mut.submit_bet_or_raise(amount.max(0) as u64, &mut roster_mut);
+                    let cues = state_mut.drain_sounds();
+                    (changed, cues)
                 };
+                sound.play_all(cues);
                 if let Some(ui) = ui_weak.upgrade() {
                     if viewer_changed {
                         ui.set_hole_revealed(false);
@@ -1563,6 +1678,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
                 schedule_bot_timer_if_needed(
                     &bot_timer,
@@ -1571,6 +1687,7 @@ impl ActiveTableController {
                     &models,
                     &roster,
                     &state,
+                    &sound,
                 );
             });
         }

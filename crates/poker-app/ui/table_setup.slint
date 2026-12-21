@@ -1,5 +1,5 @@
 import { LineEdit } from "std-widgets.slint";
-import { Theme, SeatData } from "theme.slint";
+import { Theme, UiAudio, SeatData } from "theme.slint";
 import { PokerTableSurface } from "poker_table.slint";
 import { RoleIcon, CloseIcon, SeatAvatar } from "seat_icons.slint";
 
@@ -42,7 +42,10 @@ component RoleOptionButton inherits Rectangle {
 
     touch := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => {
+            UiAudio.button-clicked();
+            root.clicked();
+        }
     }
 }
 
@@ -105,6 +108,7 @@ export component TableSetupView inherits Rectangle {
                     back-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
+                            UiAudio.button-clicked();
                             root.selected-seat-index = -1;
                             root.back-to-launcher();
                         }
@@ -176,6 +180,7 @@ export component TableSetupView inherits Rectangle {
                         enabled: root.can-start;
                         mouse-cursor: root.can-start ? pointer : default;
                         clicked => {
+                            UiAudio.button-clicked();
                             root.selected-seat-index = -1;
                             root.start-table();
                         }
@@ -243,6 +248,7 @@ export component TableSetupView inherits Rectangle {
                     enabled: root.seats.length < 9;
                     mouse-cursor: root.seats.length < 9 ? pointer : default;
                     clicked => {
+                        UiAudio.button-clicked();
                         root.selected-seat-index = -1;
                         root.add-seat();
                     }
@@ -328,6 +334,7 @@ export component TableSetupView inherits Rectangle {
             seat-touch := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
+                    UiAudio.button-clicked();
                     if root.selected-seat-index == idx {
                         root.selected-seat-index = -1;
                     } else {
@@ -389,7 +396,10 @@ export component TableSetupView inherits Rectangle {
 
                         close-touch := TouchArea {
                             mouse-cursor: pointer;
-                            clicked => { root.selected-seat-index = -1; }
+                            clicked => {
+                                UiAudio.button-clicked();
+                                root.selected-seat-index = -1;
+                            }
                         }
                     }
                 }
@@ -478,6 +488,7 @@ export component TableSetupView inherits Rectangle {
                     rm-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
+                            UiAudio.button-clicked();
                             let idx = root.selected-seat-index;
                             root.selected-seat-index = -1;
                             root.remove-seat(idx);

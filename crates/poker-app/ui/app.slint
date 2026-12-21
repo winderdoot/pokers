@@ -1,4 +1,4 @@
-import { Theme, SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
+import { Theme, UiAudio, SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
 import { LauncherView } from "launcher.slint";
 import { TableSetupView } from "table_setup.slint";
 import { ActiveTableView } from "active_table.slint";
@@ -6,7 +6,7 @@ import { DeckViewerView } from "deck_viewer.slint";
 import { AnimationViewerView } from "animation_viewer.slint";
 import { OptionsModal } from "options_modal.slint";
 
-export { SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData }
+export { UiAudio, SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData }
 
 export component AppWindow inherits Window {
     title: "Poker Table Simulator";
@@ -61,6 +61,7 @@ export component AppWindow inherits Window {
     in-out property <bool> options-modal-open: false;
     in property <int> payout-pacing: 0;
     in property <int> shuffle-style: 0;
+    in property <int> sound-volume: 75;
     in property <[string]> hand-log;
     in property <string> table-headline: "Texas Hold'em";
     in property <bool> can-next-hand: false;
@@ -89,8 +90,10 @@ export component AppWindow inherits Window {
     callback select-pot(int);
     callback advance-stage();
     callback speed-up-deal();
+    callback hole-cards-flipped();
     callback set-payout-pacing(int);
     callback set-shuffle-style(int);
+    callback set-sound-volume(int);
     callback toggle-deck-card(int);
     callback set-all-deck-cards(bool);
     callback select-animation(int);
@@ -181,6 +184,7 @@ export component AppWindow inherits Window {
         select-pot(idx) => { root.select-pot(idx); }
         advance-stage => { root.advance-stage(); }
         speed-up-deal => { root.speed-up-deal(); }
+        hole-cards-flipped => { root.hole-cards-flipped(); }
         open-options => { root.options-modal-open = true; }
     }
 
@@ -219,8 +223,10 @@ export component AppWindow inherits Window {
         height: 100%;
         payout-pacing: root.payout-pacing;
         shuffle-style: root.shuffle-style;
+        sound-volume: root.sound-volume;
         select-payout-pacing(mode) => { root.set-payout-pacing(mode); }
         select-shuffle-style(style) => { root.set-shuffle-style(style); }
+        select-sound-volume(vol) => { root.set-sound-volume(vol); }
         close => { root.options-modal-open = false; }
     }
 }
