@@ -32,6 +32,8 @@ pub enum ShuffleStyle {
     Riffle,
     /// Crisp casino cut shuffle at the dealer's side.
     Cut,
+    /// Multi-act Grand Shuffle from the Animation Viewer.
+    Grand,
     /// Skip the shuffle animation and deal immediately.
     Off,
 }
@@ -41,14 +43,16 @@ impl ShuffleStyle {
         match self {
             Self::Riffle => 0,
             Self::Cut => 1,
-            Self::Off => 2,
+            Self::Grand => 2,
+            Self::Off => 3,
         }
     }
 
     pub fn from_i32(value: i32) -> Self {
         match value {
             1 => Self::Cut,
-            2 => Self::Off,
+            2 => Self::Grand,
+            3 => Self::Off,
             _ => Self::Riffle,
         }
     }
@@ -73,6 +77,7 @@ mod tests {
 
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Riffle.as_i32()), ShuffleStyle::Riffle);
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Cut.as_i32()), ShuffleStyle::Cut);
+        assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Grand.as_i32()), ShuffleStyle::Grand);
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Off.as_i32()), ShuffleStyle::Off);
         assert_eq!(ShuffleStyle::from_i32(42), ShuffleStyle::Riffle);
     }

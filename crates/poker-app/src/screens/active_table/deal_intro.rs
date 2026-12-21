@@ -1,6 +1,8 @@
 use slint::SharedString;
 
+use crate::animations::CardAnimation;
 use crate::animations::easing::{arch, ease_in_out_cubic, ease_out_cubic, lerp, segment};
+use crate::animations::grand_shuffle::GrandShuffleAnimation;
 use crate::animations::timeline::{Stage, StageTimeline};
 use crate::models::options::ShuffleStyle;
 use crate::models::seat::seat_orbit;
@@ -8,6 +10,7 @@ use crate::{DealingCardData, DeckPoseData, TableMarkerData};
 
 const SHUFFLE_RIFFLE_SECS: f32 = 0.95;
 const SHUFFLE_CUT_SECS: f32 = 0.65;
+const GRAND_SHUFFLE_PLAYBACK_RATE: f32 = 1.65;
 const DEAL_CARD_STAGGER_SECS: f32 = 0.14;
 const DEAL_CARD_FLIGHT_SECS: f32 = 0.24;
 const PICKUP_AND_PARK_SECS: f32 = 0.50;
@@ -31,16 +34,17 @@ struct DealAssignment {
 }
 
 /// Pure-Rust sequencer for the start-of-hand choreography:
-/// 1. Shuffle deck next to the dealer (`Riffle`, `Cut`, or skipped if `Off`)
+/// 1. Shuffle deck (`Riffle`, `Cut`, `Grand`, or skipped if `Off`)
 /// 2. Deal 2 clockwise rounds from the dealer, rotating each card toward its player
 /// 3. Pick up hands into portraits / bottom hole dock while parking the deck beside the board
-#[derive(Debug, Default, Clone)]
+#[derive(Default)]
 pub struct DealIntroSequencer {
     timeline: StageTimeline<DealStage>,
     dealer_seat: usize,
     seat_count: usize,
     viewer_seat: Option<usize>,
     shuffle_style: ShuffleStyle,
+    grand_shuffle: Option<GrandShuffleAnimation>,
     assignments: Vec<DealAssignment>,
     deal_total_secs: f32,
     speed_multiplier: f32,
@@ -51,6 +55,7 @@ impl DealIntroSequencer {
     pub fn clear(&mut self) {
         self.timeline.clear();
         self.assignments.clear();
+        self.grand_shuffle = None;
         self.speed_multiplier = 1.0;
         self.has_active_table = false;
     }
@@ -93,6 +98,7 @@ impl DealIntroSequencer {
 
         self.assignments = assignments;
         self.deal_total_secs = deal_total_secs;
+        self.grand_shuffle = None;
 
         let mut stages = Vec::new();
         match shuffle_style {
@@ -101,6 +107,12 @@ impl DealIntroSequencer {
             }
             ShuffleStyle::Cut => {
                 stages.push(Stage::timed(DealStage::ShuffleAtDealer, SHUFFLE_CUT_SECS));
+            }
+            ShuffleStyle::Grand => {
+                let anim = GrandShuffleAnimation::new();
+                let dur = anim.duration_secs() / GRAND_SHUFFLE_PLAYBACK_RATE;
+                self.grand_shuffle = Some(anim);
+                stages.push(Stage::timed(DealStage::ShuffleAtDealer, dur));
             }
             ShuffleStyle::Off => {}
         }
@@ -135,10 +147,11 @@ impl DealIntroSequencer {
         true
     }
 
-    /// Dealer's felt position in normalized table-rail coordinates.
+    /// Dealer's felt deck position, set clearly inward & slightly offset from the dealer's own
+    /// hand landing zone so dealing cards to himself has a clean, natural travel arc.
     fn dealer_deck_pos(&self) -> (f32, f32) {
         let (ox, oy) = seat_orbit(self.dealer_seat, self.seat_count);
-        (ox * 0.72, oy * 0.64)
+        (ox * 0.42 - oy * 0.14, oy * 0.34 + ox * 0.14)
     }
 
     /// Felt landing position for `seat`'s `card_slot` (`0` or `1`).
@@ -166,14 +179,23 @@ impl DealIntroSequencer {
         let (dx, dy) = self.dealer_deck_pos();
         match self.timeline.current() {
             Some((DealStage::ShuffleAtDealer, t)) => {
-                // Two smooth riffle passes or one crisp cut pulse
+                // During Grand Shuffle, individual animated cards represent the entire deck.
+                if self.shuffle_style == ShuffleStyle::Grand {
+                    return DeckPoseData {
+                        visible: false,
+                        x_norm: dx,
+                        y_norm: dy,
+                        shuffle_split: 0.0,
+                        shuffle_style: self.shuffle_style.as_i32(),
+                    };
+                }
                 let split = match self.shuffle_style {
                     ShuffleStyle::Riffle => {
                         let pass_t = (t * 2.0).fract();
                         arch(pass_t)
                     }
                     ShuffleStyle::Cut => arch(t),
-                    ShuffleStyle::Off => 0.0,
+                    ShuffleStyle::Grand | ShuffleStyle::Off => 0.0,
                 };
                 DeckPoseData {
                     visible: true,
@@ -218,7 +240,29 @@ impl DealIntroSequencer {
         let (dx, dy) = self.dealer_deck_pos();
 
         match *stage {
-            DealStage::ShuffleAtDealer => Vec::new(),
+            DealStage::ShuffleAtDealer => {
+                let Some(grand) = self.grand_shuffle.as_ref() else {
+                    return Vec::new();
+                };
+                let anim_elapsed = stage_t * grand.duration_secs();
+                // Smoothly carry the gathered deck from center to the dealer's deck spot at the end.
+                let carry_t = ease_in_out_cubic(segment(stage_t, 0.86, 1.0));
+                let offset_x = lerp(0.0, dx, carry_t);
+                let offset_y = lerp(0.0, dy, carry_t);
+
+                (0..grand.card_count())
+                    .map(|idx| {
+                        let tr = grand.sample(idx, anim_elapsed);
+                        DealingCardData {
+                            x_norm: (tr.x / 430.0) * 0.92 + offset_x,
+                            y_norm: (tr.y / 200.0) * 0.88 + offset_y,
+                            rotation_deg: tr.rotation_deg,
+                            scale: tr.scale,
+                            opacity: tr.opacity,
+                        }
+                    })
+                    .collect()
+            }
             DealStage::DealPass => {
                 let elapsed = stage_t * self.deal_total_secs;
                 let mut cards = Vec::with_capacity(self.assignments.len());
@@ -380,6 +424,18 @@ mod tests {
         // Second click finishes immediately
         assert!(intro.speed_up_on_click());
         assert!(!intro.is_active());
+    }
+
+    #[test]
+    fn grand_shuffle_renders_cards_then_deals() {
+        let mut intro = DealIntroSequencer::default();
+        intro.start(0, &[1, 0], 2, Some(0), ShuffleStyle::Grand);
+
+        assert!(intro.is_active());
+        assert!(intro.tick(0.5));
+        // During Grand Shuffle, individual cards are rendered and static deck is hidden.
+        assert!(!intro.deck_pose().visible);
+        assert_eq!(intro.dealing_cards().len(), 24);
     }
 
     #[test]
