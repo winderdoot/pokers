@@ -1,8 +1,12 @@
 //! Pure-Rust poker engine (cards, hand evaluation, table/betting rules, bots, and simulation).
-//!
-//! Currently a minimal stub while the initial Slint UI prototype is being explored.
 
-/// Placeholder version helper for workspace sanity checks.
+pub mod cards;
+pub mod eval;
+
+pub use cards::{Card, Deck, ParseCardError, Rank, Suit};
+pub use eval::{HandCategory, HandRank, evaluate_5, evaluate_best_5};
+
+/// Crate identifier helper.
 pub fn engine_name() -> &'static str {
     "poker-engine"
 }
