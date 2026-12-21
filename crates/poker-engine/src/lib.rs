@@ -1,13 +1,17 @@
 //! Pure-Rust poker engine (cards, hand evaluation, table/betting rules, bots, and simulation).
 
+pub mod bot;
 pub mod cards;
 pub mod eval;
 pub mod rules;
+pub mod sim;
 pub mod state;
 
+pub use bot::{Bot, CallingStationBot, RandomBot, TightAggressiveBot};
 pub use cards::{Card, Deck, ParseCardError, Rank, Suit};
 pub use eval::{HandCategory, HandRank, evaluate_5, evaluate_best_5};
 pub use rules::{BettingLimit, BlindLevel, BlindSchedule, ForcedBets, Street, TexasHoldem, Variant};
+pub use sim::{SeatStanding, SimulationSummary, TournamentResult, run_batch, run_tournament};
 pub use state::{
     ActionRecord, BetRange, BlindKind, EngineError, GameEvent, HandSeat, HandState, LegalActions,
     PlayerAction, PlayerView, Pot, PotPayout, PublicSeatView, SeatContribution, SeatId, SeatStatus,
