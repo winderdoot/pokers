@@ -107,6 +107,15 @@ pub enum ResolutionStage {
     AwardPot { pot_step_index: usize },
 }
 
+/// Identifies which single lightweight UI property needs per-frame 60 FPS updates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveFrameKind {
+    Static,
+    PresentCards,
+    WinnerSpotlight,
+    AwardPot,
+}
+
 /// Top-of-table stage title and click-to-advance prompt state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StageBannerState {
@@ -199,6 +208,28 @@ impl HandResolutionSequencer {
     /// Advances past a click prompt or skips the current timed stage by one step.
     pub fn advance_on_click(&mut self) -> bool {
         self.timeline.advance_on_click()
+    }
+
+    /// Compact key representing discrete UI milestones (stage transitions and
+    /// badge/checkmark reveal thresholds). When this key is unchanged across a 16ms
+    /// tick, static table UI (seats, pots, board, log) does not need to be re-synced.
+    pub fn discrete_state_key(&self) -> (usize, bool, bool, bool) {
+        let idx = self.timeline.stage_index();
+        match self.timeline.current() {
+            Some((ResolutionStage::RevealSeat { .. }, t)) => (idx, t >= 0.14, false, false),
+            Some((ResolutionStage::AwardPot { .. }, t)) => (idx, false, t >= 0.72, t >= 0.85),
+            _ => (idx, false, false, self.timeline.is_finished()),
+        }
+    }
+
+    /// Returns which lightweight per-frame animation payload is actively interpolating.
+    pub fn active_frame_kind(&self) -> ActiveFrameKind {
+        match self.timeline.current() {
+            Some((ResolutionStage::PresentCards, _)) => ActiveFrameKind::PresentCards,
+            Some((ResolutionStage::WinnerSpotlight, _)) => ActiveFrameKind::WinnerSpotlight,
+            Some((ResolutionStage::AwardPot { .. }, _)) => ActiveFrameKind::AwardPot,
+            _ => ActiveFrameKind::Static,
+        }
     }
 
     /// Seats whose tucked mini-cards should be hidden because their enlarged showdown cards are on the felt.
@@ -552,14 +583,14 @@ impl HandResolutionSequencer {
             return Vec::new();
         };
 
-        let flight_t = ((t - 0.08) / 0.74).clamp(0.0, 1.0);
+        let flight_t = ((t - 0.06) / 0.78).clamp(0.0, 1.0);
         let eased = easing::ease_out_cubic(flight_t);
-        let arc_lift = 4.0 * flight_t * (1.0 - flight_t);
+        let arc_lift = easing::arch(eased);
 
-        let opacity = if t < 0.08 {
-            t / 0.08
-        } else if t > 0.84 {
-            ((1.0 - t) / 0.16).clamp(0.0, 1.0)
+        let opacity = if t < 0.06 {
+            t / 0.06
+        } else if t > 0.86 {
+            ((1.0 - t) / 0.14).clamp(0.0, 1.0)
         } else {
             1.0
         };

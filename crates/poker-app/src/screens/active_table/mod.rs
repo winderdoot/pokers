@@ -2,7 +2,7 @@ pub mod deal_intro;
 pub mod payouts;
 pub mod showdown;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,7 @@ use poker_engine::{
 };
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use crate::models::card::{
     card_to_slint, card_to_slint_highlighted, empty_card_slot, format_card_pretty,
@@ -25,7 +25,8 @@ use crate::screens::active_table::payouts::{
     PotDescriptor, PotKind, SeatNetOutcome, compute_seat_net_outcomes, describe_pots,
 };
 use crate::screens::active_table::showdown::{
-    HandResolutionSequencer, ShowdownEntry, StageBannerState, WinnerSpotlightState,
+    ActiveFrameKind, HandResolutionSequencer, ShowdownEntry, StageBannerState,
+    WinnerSpotlightState,
 };
 use crate::{
     AppWindow, CardData, DealingCardData, DeckPoseData, FlyingChipData, PotData, ShowdownHandData,
@@ -74,6 +75,7 @@ pub struct ActiveTableState {
     rng: StdRng,
     options: Rc<RefCell<GameOptions>>,
     hand_log: Vec<String>,
+    hand_log_version: u64,
     seat_statuses: Vec<String>,
     viewer_seat: Option<usize>,
     hand_awards: Vec<(usize, Vec<(usize, u64)>)>,
@@ -95,6 +97,7 @@ impl ActiveTableState {
             rng: StdRng::from_os_rng(),
             options,
             hand_log: Vec::new(),
+            hand_log_version: 0,
             seat_statuses: Vec::new(),
             viewer_seat: None,
             hand_awards: Vec::new(),
@@ -117,6 +120,7 @@ impl ActiveTableState {
             rng: StdRng::seed_from_u64(seed),
             options,
             hand_log: Vec::new(),
+            hand_log_version: 0,
             seat_statuses: Vec::new(),
             viewer_seat: None,
             hand_awards: Vec::new(),
@@ -157,6 +161,7 @@ impl ActiveTableState {
         self.bots = bots;
         self.table = Some(table);
         self.hand_log.clear();
+        self.hand_log_version = self.hand_log_version.wrapping_add(1);
         self.hand_awards.clear();
         self.hand_showdowns.clear();
         self.selected_pot = None;
@@ -244,15 +249,33 @@ impl ActiveTableState {
         self.deal_intro.is_active()
     }
 
-    /// Advances the active timed animation (deal intro or showdown/payout) by `dt_secs`.
-    pub fn tick_animations(&mut self, dt_secs: f32, roster: &mut SeatRoster) -> bool {
-        let still_running = if self.deal_intro.is_active() {
+    /// Advances the active timed animation by `dt_secs`.
+    ///
+    /// Returns `(still_running, discrete_state_changed)` so the 60 FPS timer can
+    /// perform a minimal in-place animation update when `discrete_state_changed` is `false`.
+    pub fn tick_animations(&mut self, dt_secs: f32, roster: &mut SeatRoster) -> (bool, bool) {
+        let was_deal_active = self.deal_intro.is_active();
+        let prev_res_key = self.resolution.discrete_state_key();
+
+        let still_running = if was_deal_active {
             self.deal_intro.tick(dt_secs) || self.resolution.is_animating()
         } else {
             self.resolution.tick(dt_secs)
         };
-        self.sync_roster(roster);
-        still_running
+
+        let deal_finished_now = was_deal_active && !self.deal_intro.is_active();
+        let res_changed = self.resolution.discrete_state_key() != prev_res_key;
+        let discrete_changed = deal_finished_now || res_changed;
+
+        if discrete_changed {
+            self.sync_roster(roster);
+        }
+
+        (still_running, discrete_changed)
+    }
+
+    pub fn active_frame_kind(&self) -> ActiveFrameKind {
+        self.resolution.active_frame_kind()
     }
 
     /// Speeds up (1st click) or finishes (2nd click) the round-start shuffle & deal animation.
@@ -445,43 +468,66 @@ impl ActiveTableState {
         )
     }
 
-    pub fn pots_model(&self) -> ModelRc<PotData> {
+    pub fn pots_vec(&self) -> Vec<PotData> {
         let descriptors = self.pot_descriptors();
-        let rows = self.resolution.to_slint_pots(&descriptors, self.selected_pot);
-        ModelRc::new(VecModel::from(rows))
+        self.resolution.to_slint_pots(&descriptors, self.selected_pot)
     }
 
-    pub fn flying_chips_model(&self) -> ModelRc<FlyingChipData> {
+    pub fn flying_chips_vec(&self) -> Vec<FlyingChipData> {
         let seat_count = self.table.as_ref().map_or(0, |t| t.seats().len());
-        let chips = self.resolution.flying_chips(seat_count);
-        ModelRc::new(VecModel::from(chips))
+        self.resolution.flying_chips(seat_count)
     }
 
-    pub fn showdown_hands_model(&self) -> ModelRc<ShowdownHandData> {
+    pub fn showdown_hands_vec(&self) -> Vec<ShowdownHandData> {
         let seat_count = self.table.as_ref().map_or(0, |t| t.seats().len());
-        let hands = self.resolution.showdown_hands(seat_count);
-        ModelRc::new(VecModel::from(hands))
+        self.resolution.showdown_hands(seat_count)
     }
 
-    pub fn table_markers_model(&self) -> ModelRc<TableMarkerData> {
+    pub fn table_markers_vec(&self) -> Vec<TableMarkerData> {
         let Some(table) = self.table.as_ref() else {
-            return ModelRc::new(VecModel::from(Vec::new()));
+            return Vec::new();
         };
-        let markers = build_table_markers(
+        build_table_markers(
             table.dealer(),
             self.sb_seat,
             self.bb_seat,
             table.seats().len(),
-        );
-        ModelRc::new(VecModel::from(markers))
+        )
     }
 
     pub fn deck_pose(&self) -> DeckPoseData {
         self.deal_intro.deck_pose()
     }
 
-    pub fn dealing_cards_model(&self) -> ModelRc<DealingCardData> {
-        ModelRc::new(VecModel::from(self.deal_intro.dealing_cards()))
+    pub fn dealing_cards_vec(&self) -> Vec<DealingCardData> {
+        self.deal_intro.dealing_cards()
+    }
+
+    pub fn community_cards_vec(&self) -> Vec<CardData> {
+        let board = self
+            .table
+            .as_ref()
+            .map(|t| t.player_view(self.viewer_seat.unwrap_or(0)).board)
+            .unwrap_or_default();
+        let highlights = self.resolution.board_highlights();
+
+        let mut cards = Vec::with_capacity(5);
+        for (i, &(hl, tier)) in highlights.iter().enumerate() {
+            if let Some(&card) = board.get(i) {
+                cards.push(card_to_slint_highlighted(card, true, true, hl, tier));
+            } else {
+                cards.push(empty_card_slot());
+            }
+        }
+        cards
+    }
+
+    pub fn hand_log_version(&self) -> u64 {
+        self.hand_log_version
+    }
+
+    pub fn hand_log_vec(&self) -> Vec<SharedString> {
+        self.hand_log.iter().map(SharedString::from).collect()
     }
 
     pub fn stage_banner(&self) -> StageBannerState {
@@ -511,25 +557,6 @@ impl ActiveTableState {
         &self.seat_net_outcomes
     }
 
-    pub fn community_cards(&self) -> ModelRc<CardData> {
-        let board = self
-            .table
-            .as_ref()
-            .map(|t| t.player_view(self.viewer_seat.unwrap_or(0)).board)
-            .unwrap_or_default();
-        let highlights = self.resolution.board_highlights();
-
-        let mut cards = Vec::with_capacity(5);
-        for (i, &(hl, tier)) in highlights.iter().enumerate() {
-            if let Some(&card) = board.get(i) {
-                cards.push(card_to_slint_highlighted(card, true, true, hl, tier));
-            } else {
-                cards.push(empty_card_slot());
-            }
-        }
-        ModelRc::new(VecModel::from(cards))
-    }
-
     pub fn hole_dock(&self) -> (bool, String, CardData, CardData) {
         // Hide the bottom hole dock during the deal intro or while enlarged showdown cards are on the felt.
         if self.deal_intro.is_active() || self.resolution.has_showdown_cards() {
@@ -549,11 +576,6 @@ impl ActiveTableState {
         let left = card_to_slint(view.hole_cards[0], false, true);
         let right = card_to_slint(view.hole_cards[1], false, true);
         (true, owner, left, right)
-    }
-
-    pub fn hand_log_model(&self) -> ModelRc<SharedString> {
-        let items: Vec<SharedString> = self.hand_log.iter().map(SharedString::from).collect();
-        ModelRc::new(VecModel::from(items))
     }
 
     fn refresh_viewer_seat(&mut self) {
@@ -654,6 +676,7 @@ impl ActiveTableState {
             let excess = self.hand_log.len() - MAX_HAND_LOG_ENTRIES;
             self.hand_log.drain(0..excess);
         }
+        self.hand_log_version = self.hand_log_version.wrapping_add(1);
     }
 
     fn ingest_events(&mut self, events: &[GameEvent]) {
@@ -826,22 +849,106 @@ impl ActiveTableState {
     }
 }
 
-/// Pushes all engine-derived Active Table properties into Slint.
-fn sync_active_table_to_ui(ui: &AppWindow, roster: &SeatRoster, state: &ActiveTableState) {
+/// Persistent Slint `VecModel`s owned by `ActiveTableController` so per-frame animation
+/// updates mutate rows in-place via `set_row_data` without destroying/recreating widgets.
+struct ActiveTableUiModels {
+    pots: Rc<VecModel<PotData>>,
+    flying_chips: Rc<VecModel<FlyingChipData>>,
+    showdown_hands: Rc<VecModel<ShowdownHandData>>,
+    table_markers: Rc<VecModel<TableMarkerData>>,
+    dealing_cards: Rc<VecModel<DealingCardData>>,
+    community_cards: Rc<VecModel<CardData>>,
+    hand_log: Rc<VecModel<SharedString>>,
+    synced_log_version: Cell<u64>,
+}
+
+impl ActiveTableUiModels {
+    fn new() -> Self {
+        Self {
+            pots: Rc::new(VecModel::default()),
+            flying_chips: Rc::new(VecModel::default()),
+            showdown_hands: Rc::new(VecModel::default()),
+            table_markers: Rc::new(VecModel::default()),
+            dealing_cards: Rc::new(VecModel::default()),
+            community_cards: Rc::new(VecModel::default()),
+            hand_log: Rc::new(VecModel::default()),
+            synced_log_version: Cell::new(u64::MAX),
+        }
+    }
+
+    fn bind_to_ui(&self, ui: &AppWindow) {
+        ui.set_pots(ModelRc::from(self.pots.clone()));
+        ui.set_flying_chips(ModelRc::from(self.flying_chips.clone()));
+        ui.set_showdown_hands(ModelRc::from(self.showdown_hands.clone()));
+        ui.set_table_markers(ModelRc::from(self.table_markers.clone()));
+        ui.set_dealing_cards(ModelRc::from(self.dealing_cards.clone()));
+        ui.set_community_cards(ModelRc::from(self.community_cards.clone()));
+        ui.set_hand_log(ModelRc::from(self.hand_log.clone()));
+    }
+}
+
+/// Updates a persistent `VecModel` in-place when row count matches (avoiding Slint
+/// repeater tear-down/recreation), falling back to `set_vec` only when length changes.
+fn sync_vec_model<T: Clone + 'static>(model: &VecModel<T>, items: Vec<T>) {
+    if model.row_count() == items.len() {
+        for (idx, item) in items.into_iter().enumerate() {
+            model.set_row_data(idx, item);
+        }
+    } else {
+        model.set_vec(items);
+    }
+}
+
+/// Lightweight per-frame sync called at 60 FPS when no discrete state transition occurred.
+/// Only mutates the actively interpolating model/properties in-place.
+fn sync_animation_frame_to_ui(
+    ui: &AppWindow,
+    models: &ActiveTableUiModels,
+    state: &ActiveTableState,
+) {
+    if state.is_deal_intro_active() {
+        ui.set_deck_pose(state.deck_pose());
+        sync_vec_model(&models.dealing_cards, state.dealing_cards_vec());
+        return;
+    }
+
+    match state.active_frame_kind() {
+        ActiveFrameKind::PresentCards => {
+            sync_vec_model(&models.showdown_hands, state.showdown_hands_vec());
+        }
+        ActiveFrameKind::WinnerSpotlight => {
+            let spotlight = state.winner_spotlight();
+            ui.set_spotlight_pulse(spotlight.pulse);
+        }
+        ActiveFrameKind::AwardPot => {
+            sync_vec_model(&models.flying_chips, state.flying_chips_vec());
+        }
+        ActiveFrameKind::Static => {}
+    }
+}
+
+/// Pushes all engine-derived Active Table properties into Slint (called only on
+/// discrete events, user/bot actions, and stage transitions).
+fn sync_active_table_to_ui(
+    ui: &AppWindow,
+    models: &ActiveTableUiModels,
+    roster: &SeatRoster,
+    state: &ActiveTableState,
+) {
     roster.sync_to_ui(ui);
     ui.set_table_headline(SharedString::from(state.headline()));
     ui.set_pot_amount(state.pot_amount());
-    ui.set_pots(state.pots_model());
+    sync_vec_model(&models.pots, state.pots_vec());
     ui.set_selected_pot_index(state.selected_pot_index());
 
     let (banner_text, banner_kind) = state.payout_banner();
     ui.set_payout_banner(SharedString::from(banner_text));
     ui.set_payout_banner_kind(banner_kind);
-    ui.set_flying_chips(state.flying_chips_model());
-    ui.set_showdown_hands(state.showdown_hands_model());
-    ui.set_table_markers(state.table_markers_model());
+    sync_vec_model(&models.flying_chips, state.flying_chips_vec());
+    sync_vec_model(&models.showdown_hands, state.showdown_hands_vec());
+    sync_vec_model(&models.table_markers, state.table_markers_vec());
     ui.set_deck_pose(state.deck_pose());
-    ui.set_dealing_cards(state.dealing_cards_model());
+    sync_vec_model(&models.dealing_cards, state.dealing_cards_vec());
     ui.set_deal_intro_active(state.is_deal_intro_active());
 
     let stage_banner = state.stage_banner();
@@ -857,8 +964,12 @@ fn sync_active_table_to_ui(ui: &AppWindow, roster: &SeatRoster, state: &ActiveTa
     ui.set_spotlight_rarity_tier(spotlight.rarity_tier);
     ui.set_spotlight_pulse(spotlight.pulse);
 
-    ui.set_community_cards(state.community_cards());
-    ui.set_hand_log(state.hand_log_model());
+    sync_vec_model(&models.community_cards, state.community_cards_vec());
+    let log_ver = state.hand_log_version();
+    if models.synced_log_version.get() != log_ver {
+        models.hand_log.set_vec(state.hand_log_vec());
+        models.synced_log_version.set(log_ver);
+    }
 
     let (show_dock, owner, left, right) = state.hole_dock();
     ui.set_show_hole_dock(show_dock);
@@ -916,6 +1027,7 @@ fn start_animation_timer_if_needed(
     animation_timer: &Rc<Timer>,
     bot_timer: &Rc<Timer>,
     ui_weak: &slint::Weak<AppWindow>,
+    models: &Rc<ActiveTableUiModels>,
     roster: &Rc<RefCell<SeatRoster>>,
     state: &Rc<RefCell<ActiveTableState>>,
 ) {
@@ -928,6 +1040,7 @@ fn start_animation_timer_if_needed(
     let timer_clone = animation_timer.clone();
     let bot_timer_clone = bot_timer.clone();
     let ui_weak = ui_weak.clone();
+    let models = models.clone();
     let roster = roster.clone();
     let state = state.clone();
 
@@ -942,24 +1055,28 @@ fn start_animation_timer_if_needed(
                 *prev = now;
                 dt
             };
-            let still_running = {
+            let (still_running, discrete_changed) = {
                 let mut roster_mut = roster.borrow_mut();
                 let mut state_mut = state.borrow_mut();
                 state_mut.tick_animations(dt, &mut roster_mut)
             };
             if let Some(ui) = ui_weak.upgrade() {
-                sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                if discrete_changed {
+                    sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
+                } else {
+                    sync_animation_frame_to_ui(&ui, &models, &state.borrow());
+                }
             } else {
                 timer_clone.stop();
                 return;
             }
             if !still_running {
                 timer_clone.stop();
-                // Once deal intro completes, let the first bot act if it's a bot's turn.
                 schedule_bot_timer_if_needed(
                     &bot_timer_clone,
                     &timer_clone,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -973,6 +1090,7 @@ fn schedule_bot_timer_if_needed(
     bot_timer: &Rc<Timer>,
     animation_timer: &Rc<Timer>,
     ui_weak: &slint::Weak<AppWindow>,
+    models: &Rc<ActiveTableUiModels>,
     roster: &Rc<RefCell<SeatRoster>>,
     state: &Rc<RefCell<ActiveTableState>>,
 ) {
@@ -984,6 +1102,7 @@ fn schedule_bot_timer_if_needed(
     let bot_timer_clone = bot_timer.clone();
     let animation_timer_clone = animation_timer.clone();
     let ui_weak = ui_weak.clone();
+    let models = models.clone();
     let roster = roster.clone();
     let state = state.clone();
 
@@ -997,12 +1116,13 @@ fn schedule_bot_timer_if_needed(
                 state_mut.step_one_bot(&mut roster_mut)
             };
             if stepped && let Some(ui) = ui_weak.upgrade() {
-                sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
             }
             start_animation_timer_if_needed(
                 &animation_timer_clone,
                 &bot_timer_clone,
                 &ui_weak,
+                &models,
                 &roster,
                 &state,
             );
@@ -1010,6 +1130,7 @@ fn schedule_bot_timer_if_needed(
                 &bot_timer_clone,
                 &animation_timer_clone,
                 &ui_weak,
+                &models,
                 &roster,
                 &state,
             );
@@ -1022,6 +1143,7 @@ pub struct ActiveTableController {
     roster: Rc<RefCell<SeatRoster>>,
     options: Rc<RefCell<GameOptions>>,
     state: Rc<RefCell<ActiveTableState>>,
+    ui_models: Rc<ActiveTableUiModels>,
     bot_timer: Rc<Timer>,
     resolution_timer: Rc<Timer>,
 }
@@ -1032,19 +1154,27 @@ impl ActiveTableController {
             roster,
             state: Rc::new(RefCell::new(ActiveTableState::new(options.clone()))),
             options,
+            ui_models: Rc::new(ActiveTableUiModels::new()),
             bot_timer: Rc::new(Timer::default()),
             resolution_timer: Rc::new(Timer::default()),
         }
     }
 
     pub fn bind(self, ui: &AppWindow) {
+        self.ui_models.bind_to_ui(ui);
         ui.set_payout_pacing(self.options.borrow().payout_pacing.as_i32());
         ui.set_shuffle_style(self.options.borrow().shuffle_style.as_i32());
-        sync_active_table_to_ui(ui, &self.roster.borrow(), &self.state.borrow());
+        sync_active_table_to_ui(
+            ui,
+            &self.ui_models,
+            &self.roster.borrow(),
+            &self.state.borrow(),
+        );
 
         // Options: Payout Pacing (updates live even during an active showdown/payout)
         {
             let ui_weak = ui.as_weak();
+            let models = self.ui_models.clone();
             let options = self.options.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
@@ -1060,12 +1190,13 @@ impl ActiveTableController {
                 }
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_payout_pacing(pacing.as_i32());
-                    sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                    sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
                 }
                 start_animation_timer_if_needed(
                     &resolution_timer,
                     &bot_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1088,6 +1219,7 @@ impl ActiveTableController {
         // Start Table: initializes a live poker-engine Table from the configured SeatRoster
         {
             let ui_weak = ui.as_weak();
+            let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
@@ -1102,12 +1234,13 @@ impl ActiveTableController {
                 }
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_hole_revealed(false);
-                    sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                    sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
                 }
                 start_animation_timer_if_needed(
                     &resolution_timer,
                     &bot_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1115,6 +1248,7 @@ impl ActiveTableController {
                     &bot_timer,
                     &resolution_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1124,6 +1258,7 @@ impl ActiveTableController {
         // Next Hand / New Tournament
         {
             let ui_weak = ui.as_weak();
+            let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
@@ -1138,12 +1273,13 @@ impl ActiveTableController {
                 }
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_hole_revealed(false);
-                    sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                    sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
                 }
                 start_animation_timer_if_needed(
                     &resolution_timer,
                     &bot_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1151,6 +1287,7 @@ impl ActiveTableController {
                     &bot_timer,
                     &resolution_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1160,6 +1297,7 @@ impl ActiveTableController {
         // Click anywhere during round-start deal intro to speed up (or finish on 2nd click)
         {
             let ui_weak = ui.as_weak();
+            let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
@@ -1171,12 +1309,13 @@ impl ActiveTableController {
                     state_mut.speed_up_deal_on_click(&mut roster_mut)
                 };
                 if handled && let Some(ui) = ui_weak.upgrade() {
-                    sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                    sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
                 }
                 start_animation_timer_if_needed(
                     &resolution_timer,
                     &bot_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1184,6 +1323,7 @@ impl ActiveTableController {
                     &bot_timer,
                     &resolution_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1193,6 +1333,7 @@ impl ActiveTableController {
         // Click anywhere on table to advance or skip one showdown/payout stage
         {
             let ui_weak = ui.as_weak();
+            let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
@@ -1204,12 +1345,13 @@ impl ActiveTableController {
                     state_mut.advance_resolution_on_click(&mut roster_mut)
                 };
                 if advanced && let Some(ui) = ui_weak.upgrade() {
-                    sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                    sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
                 }
                 start_animation_timer_if_needed(
                     &resolution_timer,
                     &bot_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1219,6 +1361,7 @@ impl ActiveTableController {
         // Select / inspect a pot pill
         {
             let ui_weak = ui.as_weak();
+            let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
             ui.on_select_pot(move |idx| {
@@ -1231,7 +1374,7 @@ impl ActiveTableController {
                     state_mut.toggle_select_pot(idx as usize, &mut roster_mut);
                 }
                 if let Some(ui) = ui_weak.upgrade() {
-                    sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                    sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
                 }
             });
         }
@@ -1239,6 +1382,7 @@ impl ActiveTableController {
         // Fold
         {
             let ui_weak = ui.as_weak();
+            let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
@@ -1253,12 +1397,13 @@ impl ActiveTableController {
                     if viewer_changed {
                         ui.set_hole_revealed(false);
                     }
-                    sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                    sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
                 }
                 start_animation_timer_if_needed(
                     &resolution_timer,
                     &bot_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1266,6 +1411,7 @@ impl ActiveTableController {
                     &bot_timer,
                     &resolution_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1275,6 +1421,7 @@ impl ActiveTableController {
         // Check / Call
         {
             let ui_weak = ui.as_weak();
+            let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
@@ -1289,12 +1436,13 @@ impl ActiveTableController {
                     if viewer_changed {
                         ui.set_hole_revealed(false);
                     }
-                    sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                    sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
                 }
                 start_animation_timer_if_needed(
                     &resolution_timer,
                     &bot_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1302,6 +1450,7 @@ impl ActiveTableController {
                     &bot_timer,
                     &resolution_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1311,6 +1460,7 @@ impl ActiveTableController {
         // Bet / Raise
         {
             let ui_weak = ui.as_weak();
+            let models = self.ui_models.clone();
             let roster = self.roster.clone();
             let state = self.state.clone();
             let bot_timer = self.bot_timer.clone();
@@ -1325,12 +1475,13 @@ impl ActiveTableController {
                     if viewer_changed {
                         ui.set_hole_revealed(false);
                     }
-                    sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
+                    sync_active_table_to_ui(&ui, &models, &roster.borrow(), &state.borrow());
                 }
                 start_animation_timer_if_needed(
                     &resolution_timer,
                     &bot_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );
@@ -1338,6 +1489,7 @@ impl ActiveTableController {
                     &bot_timer,
                     &resolution_timer,
                     &ui_weak,
+                    &models,
                     &roster,
                     &state,
                 );

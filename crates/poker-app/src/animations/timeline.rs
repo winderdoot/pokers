@@ -98,6 +98,10 @@ impl<T> StageTimeline<T> {
         )
     }
 
+    pub fn stage_index(&self) -> usize {
+        self.current_idx
+    }
+
     /// Returns the active stage payload and its normalized progress (`0.0..=1.0`).
     pub fn current(&self) -> Option<(&T, f32)> {
         let stage = self.stages.get(self.current_idx)?;
