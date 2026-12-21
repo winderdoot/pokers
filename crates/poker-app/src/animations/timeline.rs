@@ -149,6 +149,16 @@ impl<T> StageTimeline<T> {
         self.stage_elapsed = 0.0;
         true
     }
+
+    /// Replaces all stages *after* the currently active stage while preserving
+    /// completed stages and the current stage's progress.
+    pub fn replace_upcoming_stages(&mut self, upcoming: Vec<Stage<T>>) {
+        if self.current_idx >= self.stages.len() {
+            return;
+        }
+        self.stages.truncate(self.current_idx + 1);
+        self.stages.extend(upcoming);
+    }
 }
 
 #[cfg(test)]

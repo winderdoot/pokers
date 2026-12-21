@@ -10,9 +10,9 @@ use crate::screens::active_table::payouts::{PotDescriptor, PotKind};
 use crate::{FlyingChipData, PotData, ShowdownHandData};
 
 const PRESENT_CARDS_SECS: f32 = 0.65;
-const REVEAL_SEAT_SECS: f32 = 2.40;
+const REVEAL_SEAT_SECS: f32 = 2.50;
 const WINNER_SPOTLIGHT_SECS: f32 = 2.50;
-const AWARD_POT_SECS: f32 = 1.80;
+const AWARD_POT_SECS: f32 = 2.50;
 
 /// RPG-style rarity tier communicating poker hand strength.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,10 +93,12 @@ impl ShowdownEntry {
 pub enum ResolutionStage {
     /// Grow participating hole cards and slide them onto the table felt.
     PresentCards,
-    /// Prompt the user to click anywhere to begin flipping showdown hands.
-    WaitRevealPrompt,
+    /// Prompt the user to click anywhere to reveal `entry_index`'s hand (or start reveals).
+    WaitRevealPrompt { entry_index: usize },
     /// Flip `entry_index`'s cards, show RPG rarity badge, and highlight used board cards.
     RevealSeat { entry_index: usize },
+    /// Prompt the user to click anywhere to announce the best-hand winner (StepByStep mode).
+    WaitSpotlightPrompt,
     /// Flashy celebration announcing the strongest hand winner(s).
     WinnerSpotlight,
     /// Prompt the user to click to distribute pots (or the next pot in StepByStep mode).
@@ -152,58 +154,25 @@ impl HandResolutionSequencer {
             }
         }
 
-        let mut stages: Vec<Stage<ResolutionStage>> = Vec::new();
-
-        if !showdown_entries.is_empty() {
-            stages.push(Stage::timed(
-                ResolutionStage::PresentCards,
-                PRESENT_CARDS_SECS,
-            ));
-            stages.push(Stage::wait_for_click(ResolutionStage::WaitRevealPrompt));
-            for i in 0..showdown_entries.len() {
-                stages.push(Stage::timed(
-                    ResolutionStage::RevealSeat { entry_index: i },
-                    REVEAL_SEAT_SECS,
-                ));
-            }
-            stages.push(Stage::timed(
-                ResolutionStage::WinnerSpotlight,
-                WINNER_SPOTLIGHT_SECS,
-            ));
-        }
-
-        if !pot_steps.is_empty() {
-            match pacing {
-                PayoutPacing::AutoSlow => {
-                    if !showdown_entries.is_empty() {
-                        stages.push(Stage::wait_for_click(ResolutionStage::WaitPayoutPrompt {
-                            pot_step_index: 0,
-                        }));
-                    }
-                    for k in 0..pot_steps.len() {
-                        stages.push(Stage::timed(
-                            ResolutionStage::AwardPot { pot_step_index: k },
-                            AWARD_POT_SECS,
-                        ));
-                    }
-                }
-                PayoutPacing::StepByStep => {
-                    for k in 0..pot_steps.len() {
-                        stages.push(Stage::wait_for_click(ResolutionStage::WaitPayoutPrompt {
-                            pot_step_index: k,
-                        }));
-                        stages.push(Stage::timed(
-                            ResolutionStage::AwardPot { pot_step_index: k },
-                            AWARD_POT_SECS,
-                        ));
-                    }
-                }
-            }
-        }
+        let stages = build_stages(showdown_entries.len(), pot_steps.len(), pacing);
 
         self.showdown_entries = showdown_entries;
         self.pot_steps = pot_steps;
         self.timeline = StageTimeline::from_stages(stages);
+    }
+
+    /// Updates pacing live for any upcoming stages in the currently active resolution.
+    pub fn set_pacing(&mut self, pacing: PayoutPacing) {
+        let Some((&current, _)) = self.timeline.current() else {
+            return;
+        };
+        let upcoming = build_upcoming_after(
+            current,
+            self.showdown_entries.len(),
+            self.pot_steps.len(),
+            pacing,
+        );
+        self.timeline.replace_upcoming_stages(upcoming);
     }
 
     pub fn has_resolution(&self) -> bool {
@@ -253,21 +222,44 @@ impl HandResolutionSequencer {
                 clickable,
                 waiting_for_click: false,
             },
-            ResolutionStage::WaitRevealPrompt => StageBannerState {
-                title: "Showdown".to_string(),
-                prompt: "Click anywhere to reveal hands".to_string(),
-                clickable,
-                waiting_for_click: waiting,
-            },
+            ResolutionStage::WaitRevealPrompt { entry_index } => {
+                let (title, prompt) = if entry_index == 0 {
+                    (
+                        "Showdown".to_string(),
+                        "Click anywhere to reveal hands".to_string(),
+                    )
+                } else {
+                    (
+                        format!(
+                            "Showdown ({}/{})",
+                            entry_index + 1,
+                            self.showdown_entries.len()
+                        ),
+                        "Click anywhere to reveal next hand".to_string(),
+                    )
+                };
+                StageBannerState {
+                    title,
+                    prompt,
+                    clickable,
+                    waiting_for_click: waiting,
+                }
+            }
             ResolutionStage::RevealSeat { entry_index } => StageBannerState {
                 title: format!(
                     "Revealing Hands ({}/{})",
                     entry_index + 1,
                     self.showdown_entries.len()
                 ),
-                prompt: "Click anywhere to skip to next hand".to_string(),
+                prompt: "Click anywhere to skip".to_string(),
                 clickable,
                 waiting_for_click: false,
+            },
+            ResolutionStage::WaitSpotlightPrompt => StageBannerState {
+                title: "All Hands Revealed".to_string(),
+                prompt: "Click anywhere to announce winner".to_string(),
+                clickable,
+                waiting_for_click: waiting,
             },
             ResolutionStage::WinnerSpotlight => StageBannerState {
                 title: "Best Hand!".to_string(),
@@ -649,6 +641,158 @@ impl HandResolutionSequencer {
     }
 }
 
+fn build_stages(
+    showdown_count: usize,
+    pot_count: usize,
+    pacing: PayoutPacing,
+) -> Vec<Stage<ResolutionStage>> {
+    let mut stages: Vec<Stage<ResolutionStage>> = Vec::new();
+    if showdown_count > 0 {
+        stages.push(Stage::timed(
+            ResolutionStage::PresentCards,
+            PRESENT_CARDS_SECS,
+        ));
+        stages.extend(build_upcoming_after(
+            ResolutionStage::PresentCards,
+            showdown_count,
+            pot_count,
+            pacing,
+        ));
+    } else if pot_count > 0 {
+        append_pot_stages(&mut stages, 0, pot_count, false, pacing);
+    }
+    stages
+}
+
+fn build_upcoming_after(
+    current: ResolutionStage,
+    showdown_count: usize,
+    pot_count: usize,
+    pacing: PayoutPacing,
+) -> Vec<Stage<ResolutionStage>> {
+    let mut out = Vec::new();
+    match current {
+        ResolutionStage::PresentCards => {
+            if showdown_count > 0 {
+                out.push(Stage::wait_for_click(ResolutionStage::WaitRevealPrompt {
+                    entry_index: 0,
+                }));
+                append_showdown_from(&mut out, 0, showdown_count, pacing);
+                append_pot_stages(&mut out, 0, pot_count, true, pacing);
+            }
+        }
+        ResolutionStage::WaitRevealPrompt { entry_index } => {
+            append_showdown_from(&mut out, entry_index, showdown_count, pacing);
+            append_pot_stages(&mut out, 0, pot_count, true, pacing);
+        }
+        ResolutionStage::RevealSeat { entry_index } => {
+            let next = entry_index + 1;
+            if next < showdown_count {
+                if pacing == PayoutPacing::StepByStep {
+                    out.push(Stage::wait_for_click(ResolutionStage::WaitRevealPrompt {
+                        entry_index: next,
+                    }));
+                }
+                append_showdown_from(&mut out, next, showdown_count, pacing);
+            } else {
+                append_spotlight(&mut out, pacing);
+            }
+            append_pot_stages(&mut out, 0, pot_count, true, pacing);
+        }
+        ResolutionStage::WaitSpotlightPrompt => {
+            out.push(Stage::timed(
+                ResolutionStage::WinnerSpotlight,
+                WINNER_SPOTLIGHT_SECS,
+            ));
+            append_pot_stages(&mut out, 0, pot_count, true, pacing);
+        }
+        ResolutionStage::WinnerSpotlight => {
+            append_pot_stages(&mut out, 0, pot_count, true, pacing);
+        }
+        ResolutionStage::WaitPayoutPrompt { pot_step_index } => {
+            if pot_step_index < pot_count {
+                out.push(Stage::timed(
+                    ResolutionStage::AwardPot { pot_step_index },
+                    AWARD_POT_SECS,
+                ));
+                append_pot_stages(&mut out, pot_step_index + 1, pot_count, false, pacing);
+            }
+        }
+        ResolutionStage::AwardPot { pot_step_index } => {
+            append_pot_stages(&mut out, pot_step_index + 1, pot_count, false, pacing);
+        }
+    }
+    out
+}
+
+fn append_showdown_from(
+    out: &mut Vec<Stage<ResolutionStage>>,
+    start_idx: usize,
+    showdown_count: usize,
+    pacing: PayoutPacing,
+) {
+    for i in start_idx..showdown_count {
+        if i > start_idx && pacing == PayoutPacing::StepByStep {
+            out.push(Stage::wait_for_click(ResolutionStage::WaitRevealPrompt {
+                entry_index: i,
+            }));
+        }
+        out.push(Stage::timed(
+            ResolutionStage::RevealSeat { entry_index: i },
+            REVEAL_SEAT_SECS,
+        ));
+    }
+    append_spotlight(out, pacing);
+}
+
+fn append_spotlight(out: &mut Vec<Stage<ResolutionStage>>, pacing: PayoutPacing) {
+    if pacing == PayoutPacing::StepByStep {
+        out.push(Stage::wait_for_click(ResolutionStage::WaitSpotlightPrompt));
+    }
+    out.push(Stage::timed(
+        ResolutionStage::WinnerSpotlight,
+        WINNER_SPOTLIGHT_SECS,
+    ));
+}
+
+fn append_pot_stages(
+    out: &mut Vec<Stage<ResolutionStage>>,
+    start_pot: usize,
+    pot_count: usize,
+    prompt_before_first_in_auto: bool,
+    pacing: PayoutPacing,
+) {
+    if start_pot >= pot_count {
+        return;
+    }
+    match pacing {
+        PayoutPacing::AutoSlow => {
+            if prompt_before_first_in_auto {
+                out.push(Stage::wait_for_click(ResolutionStage::WaitPayoutPrompt {
+                    pot_step_index: start_pot,
+                }));
+            }
+            for k in start_pot..pot_count {
+                out.push(Stage::timed(
+                    ResolutionStage::AwardPot { pot_step_index: k },
+                    AWARD_POT_SECS,
+                ));
+            }
+        }
+        PayoutPacing::StepByStep => {
+            for k in start_pot..pot_count {
+                out.push(Stage::wait_for_click(ResolutionStage::WaitPayoutPrompt {
+                    pot_step_index: k,
+                }));
+                out.push(Stage::timed(
+                    ResolutionStage::AwardPot { pot_step_index: k },
+                    AWARD_POT_SECS,
+                ));
+            }
+        }
+    }
+}
+
 fn seat_name_or_default(seat: usize, seat_names: &[String]) -> String {
     seat_names
         .get(seat)
@@ -741,7 +885,9 @@ mod tests {
         assert!(hl[0].0 && hl[1].0 && hl[2].0);
         assert!(!hl[3].0 && !hl[4].0);
 
-        // 3. Click mid-reveal skips only seat 0 -> seat 0 stays revealed, seat 1 begins revealing.
+        // 3. Click mid-reveal skips seat 0 -> StepByStep pauses before seat 1!
+        assert!(seq.advance_on_click());
+        assert!(seq.stage_banner().waiting_for_click);
         assert!(seq.advance_on_click());
         assert!(seq.tick(0.6));
         let hands = seq.showdown_hands(2);
@@ -751,7 +897,9 @@ mod tests {
         let hl2 = seq.board_highlights();
         assert!(hl2[0].0);
 
-        // 4. Click skips seat 1 -> lands on WinnerSpotlight.
+        // 4. Click skips seat 1 -> StepByStep pauses before WinnerSpotlight!
+        assert!(seq.advance_on_click());
+        assert!(seq.stage_banner().waiting_for_click);
         assert!(seq.advance_on_click());
         let spotlight = seq.winner_spotlight(&names);
         assert!(spotlight.visible);
@@ -769,5 +917,45 @@ mod tests {
         assert!(!seq.tick(AWARD_POT_SECS));
         assert!(seq.is_finished());
         assert_eq!(seq.revealed_winner_seats(), vec![0]);
+    }
+
+    #[test]
+    fn switching_to_step_by_step_mid_showdown_takes_effect_immediately() {
+        let holdem = TexasHoldem::no_limit();
+        let board = parse_cards("Ah Kh 9h 4c 2d");
+        let hole0 = parse_cards("Qh Jh");
+        let hole1 = parse_cards("Ac Ad");
+        let eval0 = holdem.evaluate_best_hand(&hole0, &board).unwrap();
+        let eval1 = holdem.evaluate_best_hand(&hole1, &board).unwrap();
+        let entries = vec![
+            ShowdownEntry::new(0, hole0, eval0.rank, eval0.best_five, &board),
+            ShowdownEntry::new(1, hole1, eval1.rank, eval1.best_five, &board),
+        ];
+        let names = vec!["Alice".into(), "Bob".into()];
+        let pots = vec![Pot {
+            amount: 400,
+            eligible_seats: vec![0, 1],
+        }];
+        let awards = vec![(0, vec![(0, 400)])];
+        let pot_steps = crate::screens::active_table::payouts::describe_pots(
+            &pots,
+            &names,
+            &awards,
+            true,
+            true,
+            &[0, 1],
+        );
+
+        let mut seq = HandResolutionSequencer::default();
+        seq.start(entries, pot_steps, PayoutPacing::AutoSlow);
+        // Move past PresentCards -> WaitRevealPrompt(0)
+        assert!(!seq.tick(PRESENT_CARDS_SECS + 0.1));
+        assert!(seq.advance_on_click()); // Now on RevealSeat(0) in AutoSlow
+
+        // User switches to StepByStep mid-reveal!
+        seq.set_pacing(PayoutPacing::StepByStep);
+        // Finishing RevealSeat(0) now pauses for click before RevealSeat(1).
+        assert!(!seq.tick(REVEAL_SEAT_SECS + 0.1));
+        assert!(seq.stage_banner().waiting_for_click);
     }
 }

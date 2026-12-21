@@ -218,6 +218,12 @@ impl ActiveTableState {
         advanced
     }
 
+    /// Applies a pacing change immediately to any ongoing showdown/payout timeline.
+    pub fn apply_pacing_change(&mut self, pacing: PayoutPacing, roster: &mut SeatRoster) {
+        self.resolution.set_pacing(pacing);
+        self.sync_roster(roster);
+    }
+
     /// Returns `true` if the currently acting seat is controlled by a bot.
     pub fn is_bots_turn(&self) -> bool {
         let Some(TablePhase::AwaitingAction(seat)) = self.phase() else {
@@ -923,16 +929,26 @@ impl ActiveTableController {
         ui.set_payout_pacing(self.options.borrow().payout_pacing.as_i32());
         sync_active_table_to_ui(ui, &self.roster.borrow(), &self.state.borrow());
 
-        // Options: Payout Pacing
+        // Options: Payout Pacing (updates live even during an active showdown/payout)
         {
             let ui_weak = ui.as_weak();
             let options = self.options.clone();
+            let roster = self.roster.clone();
+            let state = self.state.clone();
+            let resolution_timer = self.resolution_timer.clone();
             ui.on_set_payout_pacing(move |mode| {
                 let pacing = PayoutPacing::from_i32(mode);
                 options.borrow_mut().payout_pacing = pacing;
+                {
+                    let mut roster_mut = roster.borrow_mut();
+                    let mut state_mut = state.borrow_mut();
+                    state_mut.apply_pacing_change(pacing, &mut roster_mut);
+                }
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.set_payout_pacing(pacing.as_i32());
+                    sync_active_table_to_ui(&ui, &roster.borrow(), &state.borrow());
                 }
+                start_resolution_timer_if_needed(&resolution_timer, &ui_weak, &roster, &state);
             });
         }
 

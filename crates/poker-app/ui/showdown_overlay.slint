@@ -7,6 +7,7 @@ export component StagePromptBanner inherits Rectangle {
     in property <string> prompt;
     in property <bool> waiting-for-click: false;
 
+    height: 38px;
     border-radius: 12px;
     background: root.waiting-for-click ? #1a2433ee : #111822dd;
     border-width: root.waiting-for-click ? 1.5px : 1px;
@@ -70,8 +71,8 @@ export component ShowdownHandCluster inherits Rectangle {
     property <length> target-y: root.table-cy + hand.orbit-y * root.felt-ry;
     property <float> card-scale: 0.45 + 0.55 * min(1.0, max(0.0, hand.move-progress));
 
-    width: 118px;
-    height: 102px;
+    width: 108px;
+    height: 94px;
     x: root.start-x + (root.target-x - root.start-x) * hand.move-progress - self.width / 2;
     y: root.start-y + (root.target-y - root.start-y) * hand.move-progress - self.height / 2;
     background: transparent;
@@ -80,9 +81,9 @@ export component ShowdownHandCluster inherits Rectangle {
     if hand.is-active-reveal || hand.is-spotlight-winner : Rectangle {
         x: 6px;
         y: 0px;
-        width: 106px;
-        height: 78px;
-        border-radius: 14px;
+        width: 96px;
+        height: 70px;
+        border-radius: 12px;
         background: hand.is-spotlight-winner ? #facc1528 : #ffffff14;
         border-width: hand.is-spotlight-winner ? 2px : 1.5px;
         border-color: hand.is-spotlight-winner ? Theme.rarity-mythic : root.rarity-color;
@@ -92,10 +93,10 @@ export component ShowdownHandCluster inherits Rectangle {
 
     // Two enlarged fanned cards
     PlayingCard {
-        width: 50px;
-        height: 70px;
-        x: 14px;
-        y: hand.left-card.highlighted ? 0px : 5px;
+        width: 46px;
+        height: 64px;
+        x: 12px;
+        y: hand.left-card.highlighted ? 0px : 4px;
         rank: hand.left-card.rank;
         suit: hand.left-card.suit;
         suit-index: hand.left-card.suit-index;
@@ -109,10 +110,10 @@ export component ShowdownHandCluster inherits Rectangle {
     }
 
     PlayingCard {
-        width: 50px;
-        height: 70px;
-        x: 54px;
-        y: hand.right-card.highlighted ? 0px : 5px;
+        width: 46px;
+        height: 64px;
+        x: 50px;
+        y: hand.right-card.highlighted ? 0px : 4px;
         rank: hand.right-card.rank;
         suit: hand.right-card.suit;
         suit-index: hand.right-card.suit-index;
@@ -128,7 +129,7 @@ export component ShowdownHandCluster inherits Rectangle {
     // Persistent RPG-rarity hand rank badge underneath the cards
     if hand.show-badge : Rectangle {
         x: (parent.width - self.width) / 2;
-        y: 76px;
+        y: 70px;
         height: 22px;
         min-width: 82px;
         border-radius: 11px;
@@ -165,6 +166,7 @@ export component WinnerSpotlightBanner inherits Rectangle {
 
     min-width: 280px;
     max-width: 440px;
+    height: self.preferred-height;
     border-radius: 16px;
     background: @linear-gradient(135deg, #1b1708f2 0%, #0f1724f2 100%);
     border-width: 2px;

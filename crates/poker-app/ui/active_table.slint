@@ -2,7 +2,7 @@ import { Slider } from "std-widgets.slint";
 import { Theme, SeatData, CardData, PotData, FlyingChipData, ShowdownHandData } from "theme.slint";
 import { PlayingCard } from "playing_card.slint";
 import { PokerTableSurface } from "poker_table.slint";
-import { SeatAvatar } from "seat_icons.slint";
+import { TableSeatBadge } from "seat_badge.slint";
 import { PotStrip, PotInspectorCard, PayoutSummaryBanner } from "pot_display.slint";
 import { StagePromptBanner, ShowdownHandCluster, WinnerSpotlightBanner, FlyingChipPacket } from "showdown_overlay.slint";
 
@@ -39,40 +39,6 @@ component SmallToolbarButton inherits Rectangle {
             if root.enabled {
                 root.clicked();
             }
-        }
-    }
-}
-
-component MiniCardBack inherits Rectangle {
-    in property <angle> card-rotation: 0deg;
-
-    width: 24px;
-    height: 34px;
-    border-radius: 4px;
-    background: #f8fafc;
-    drop-shadow-blur: 6px;
-    drop-shadow-color: #00000077;
-    drop-shadow-offset-y: 2px;
-    transform-rotation: card-rotation;
-
-    Rectangle {
-        x: 2px;
-        y: 2px;
-        width: parent.width - 4px;
-        height: parent.height - 4px;
-        border-radius: 2.5px;
-        background: @linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%);
-        border-width: 1px;
-        border-color: #22c55e88;
-
-        Text {
-            text: "♦";
-            color: #22c55e66;
-            font-size: 11px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            width: 100%;
-            height: 100%;
         }
     }
 }
@@ -236,20 +202,6 @@ export component ActiveTableView inherits Rectangle {
             clicked => { root.advance-stage(); }
         }
 
-        // Top-of-table stage title & click-to-advance prompt
-        if root.stage-title != "" : HorizontalLayout {
-            x: 0px;
-            y: 12px;
-            width: parent.width;
-            alignment: center;
-
-            StagePromptBanner {
-                title: root.stage-title;
-                prompt: root.stage-prompt;
-                waiting-for-click: root.stage-waiting-for-click;
-            }
-        }
-
         // Oval emerald felt poker table (shifted slightly up to leave generous space for bottom hand & action panel)
         table-rail := PokerTableSurface {
             width: min(parent.width * 0.72, 860px);
@@ -336,206 +288,44 @@ export component ActiveTableView inherits Rectangle {
 
         property <length> table-cx: table-rail.x + table-rail.width / 2;
         property <length> table-cy: table-rail.y + table-rail.height / 2;
-        property <length> orbit-rx: table-rail.width / 2 + 64px;
-        property <length> orbit-ry: table-rail.height / 2 + 48px;
+        property <length> orbit-rx: table-rail.width / 2 + 78px;
+        property <length> orbit-ry: table-rail.height / 2 + 64px;
 
-        // Seat badges glued around the poker table perimeter
-        for seat in root.seats : Rectangle {
-            width: 168px;
-            height: 82px;
+        // Symmetric vertical seat badges around the poker table perimeter
+        for seat in root.seats : TableSeatBadge {
+            seat: seat;
             x: table-area.table-cx + seat.orbit-x * table-area.orbit-rx - self.width / 2;
             y: table-area.table-cy + seat.orbit-y * table-area.orbit-ry - self.height / 2;
-            background: transparent;
-
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: start;
-
-                // Circular portrait with dealer badge and mini fanned hidden hand underneath
-                Rectangle {
-                    width: 48px;
-                    height: 76px;
-                    y: (parent.height - self.height) / 2;
-                    background: transparent;
-
-                    SeatAvatar {
-                        x: 0px;
-                        y: 0px;
-                        role: seat.role;
-                        assigned: seat.assigned;
-                        selected: seat.is-active;
-                        diameter: 48px;
-                    }
-
-                    // Mini fanned hidden hand tucked under the circular portrait
-                    Rectangle {
-                        x: 4px;
-                        y: seat.has-cards ? 38px : 26px;
-                        width: 40px;
-                        height: 36px;
-                        background: transparent;
-                        opacity: seat.has-cards ? 1.0 : 0.0;
-
-                        animate y { duration: 200ms; easing: ease-out; }
-                        animate opacity { duration: 180ms; easing: ease-out; }
-
-                        MiniCardBack {
-                            x: 1px;
-                            y: 2px;
-                            card-rotation: -12deg;
-                        }
-
-                        MiniCardBack {
-                            x: 15px;
-                            y: 2px;
-                            card-rotation: 12deg;
-                        }
-                    }
-
-                    if seat.is-dealer : Rectangle {
-                        x: parent.width - 16px;
-                        y: 32px;
-                        width: 18px;
-                        height: 18px;
-                        border-radius: 9px;
-                        background: #f3ede2;
-                        border-width: 1.5px;
-                        border-color: Theme.brass;
-
-                        Text {
-                            text: "D";
-                            font-family: "Georgia";
-                            color: #0f172a;
-                            font-size: 10px;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                    }
-                }
-
-                // Compact info plate
-                Rectangle {
-                    horizontal-stretch: 1;
-                    height: 58px;
-                    y: (parent.height - self.height) / 2 - 6px;
-                    border-radius: 9px;
-                    background: seat.is-winner ? #13281d
-                              : seat.is-pot-eligible ? #262015
-                              : Theme.surface-elevated;
-                    border-width: (seat.is-active || seat.is-winner || seat.is-pot-eligible) ? 2px : 1px;
-                    border-color: seat.is-winner ? Theme.accent
-                                : seat.is-pot-eligible ? Theme.brass
-                                : seat.is-active ? Theme.accent
-                                : seat.is-thinking ? Theme.accent-amber
-                                : Theme.border;
-                    drop-shadow-blur: (seat.is-winner || seat.is-pot-eligible) ? 16px : 12px;
-                    drop-shadow-color: seat.is-winner ? #22c55e66
-                                     : seat.is-pot-eligible ? #c9a45c66
-                                     : #00000077;
-                    drop-shadow-offset-y: 3px;
-
-                    animate border-color { duration: 180ms; easing: ease-out; }
-                    animate background { duration: 180ms; easing: ease-out; }
-
-                    VerticalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 5px;
-                        padding-bottom: 5px;
-                        spacing: 1px;
-                        alignment: center;
-
-                        Text {
-                            text: seat.name;
-                            color: Theme.text-primary;
-                            font-size: 11px;
-                            font-weight: 700;
-                            overflow: elide;
-                        }
-
-                        HorizontalLayout {
-                            alignment: space-between;
-                            Text {
-                                text: "$" + seat.chips;
-                                color: Theme.accent;
-                                font-size: 11px;
-                                font-weight: 700;
-                            }
-                            Text {
-                                text: seat.is-pot-eligible ? "In Pot" : seat.role-label;
-                                color: seat.is-pot-eligible ? Theme.brass : Theme.text-muted;
-                                font-size: 9px;
-                                font-weight: seat.is-pot-eligible ? 700 : 400;
-                                overflow: elide;
-                            }
-                        }
-
-                        if seat.status != "" : Text {
-                            text: seat.status;
-                            color: seat.is-winner ? Theme.accent
-                                 : seat.is-thinking ? Theme.accent-amber
-                                 : Theme.accent-blue;
-                            font-size: 10px;
-                            font-weight: seat.is-winner ? 700 : 600;
-                            overflow: elide;
-                        }
-                    }
-
-                    // Floating net-profit delta badge (pops up above the winner's plate)
-                    if seat.net-delta-label != "" : Rectangle {
-                        x: parent.width - self.width - 4px;
-                        y: -14px;
-                        height: 20px;
-                        min-width: 44px;
-                        border-radius: 10px;
-                        background: seat.net-delta-positive ? Theme.accent : Theme.accent-amber;
-                        border-width: 1px;
-                        border-color: #ffffff55;
-                        drop-shadow-blur: 10px;
-                        drop-shadow-color: #00000088;
-
-                        HorizontalLayout {
-                            padding-left: 7px;
-                            padding-right: 7px;
-                            Text {
-                                text: seat.net-delta-label;
-                                color: #052e16;
-                                font-size: 10px;
-                                font-weight: 800;
-                                vertical-alignment: center;
-                                horizontal-alignment: center;
-                            }
-                        }
-                    }
-                }
-            }
         }
 
-        // Enlarged showdown hands sliding onto the felt next to each participating seat
+        // Enlarged showdown hands sliding onto the felt inside the open emerald pockets
         for hand in root.showdown-hands : ShowdownHandCluster {
             hand: hand;
             table-cx: table-area.table-cx;
             table-cy: table-area.table-cy;
             seat-rx: table-area.orbit-rx;
             seat-ry: table-area.orbit-ry;
-            felt-rx: table-rail.width / 2 - 58px;
-            felt-ry: table-rail.height / 2 - 42px;
+            felt-rx: table-rail.width / 2 - 96px;
+            felt-ry: table-rail.height / 2 - 52px;
         }
 
-        // Flashy best-hand winner spotlight banner
-        if root.spotlight-visible : HorizontalLayout {
-            x: 0px;
-            y: table-area.table-cy - 118px;
-            width: parent.width;
-            alignment: center;
+        // Top-of-table stage title & click-to-advance prompt (compact, centered, always on top)
+        if root.stage-title != "" : StagePromptBanner {
+            x: (parent.width - self.width) / 2;
+            y: 12px;
+            title: root.stage-title;
+            prompt: root.stage-prompt;
+            waiting-for-click: root.stage-waiting-for-click;
+        }
 
-            WinnerSpotlightBanner {
-                title: root.spotlight-title;
-                hand-label: root.spotlight-hand-label;
-                rarity-tier: root.spotlight-rarity-tier;
-                pulse: root.spotlight-pulse;
-            }
+        // Flashy best-hand winner spotlight banner (compact, centered, never stretched)
+        if root.spotlight-visible : WinnerSpotlightBanner {
+            x: (parent.width - self.width) / 2;
+            y: table-area.table-cy - 122px;
+            title: root.spotlight-title;
+            hand-label: root.spotlight-hand-label;
+            rarity-tier: root.spotlight-rarity-tier;
+            pulse: root.spotlight-pulse;
         }
 
         // Animated flying chip packets moving from center pot to each winning seat

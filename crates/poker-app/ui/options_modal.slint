@@ -122,7 +122,7 @@ export component OptionsModal inherits Rectangle {
                 spacing: 8px;
 
                 Text {
-                    text: "Pot Distribution Pacing";
+                    text: "Showdown & Payout Pacing";
                     color: Theme.text-secondary;
                     font-size: 13px;
                     font-weight: 700;
@@ -130,14 +130,14 @@ export component OptionsModal inherits Rectangle {
 
                 OptionChoiceCard {
                     title: "Auto (Slow)";
-                    description: "Prompts once after showdown, then awards each pot slowly (~1.8s each). Click anywhere to skip one pot.";
+                    description: "Prompts once before reveals and once before pots, playing each stage at 2.5s. Click anywhere to skip a stage.";
                     selected: root.payout-pacing == 0;
                     clicked => { root.select-payout-pacing(0); }
                 }
 
                 OptionChoiceCard {
                     title: "Step-by-Step";
-                    description: "Pauses and prompts for a click before every individual pot (Main Pot, Side Pot 1, etc.).";
+                    description: "Pauses and prompts for a click before every hand reveal, winner spotlight, and individual pot.";
                     selected: root.payout-pacing == 1;
                     clicked => { root.select-payout-pacing(1); }
                 }

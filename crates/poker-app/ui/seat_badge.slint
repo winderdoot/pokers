@@ -1,0 +1,238 @@
+import { Theme, SeatData } from "theme.slint";
+import { SeatAvatar } from "seat_icons.slint";
+
+component MiniCardBack inherits Rectangle {
+    in property <angle> card-rotation: 0deg;
+
+    width: 22px;
+    height: 31px;
+    border-radius: 3.5px;
+    background: #f8fafc;
+    drop-shadow-blur: 5px;
+    drop-shadow-color: #00000077;
+    drop-shadow-offset-y: 2px;
+    transform-rotation: card-rotation;
+
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: parent.width - 4px;
+        height: parent.height - 4px;
+        border-radius: 2px;
+        background: @linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%);
+        border-width: 1px;
+        border-color: #22c55e88;
+
+        Text {
+            text: "♦";
+            color: #22c55e66;
+            font-size: 10px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            width: 100%;
+            height: 100%;
+        }
+    }
+}
+
+component SeatInfoPlate inherits Rectangle {
+    in property <SeatData> seat;
+
+    width: 128px;
+    height: 54px;
+    border-radius: 9px;
+    background: seat.is-winner ? #13281d
+              : seat.is-pot-eligible ? #262015
+              : Theme.surface-elevated;
+    border-width: (seat.is-active || seat.is-winner || seat.is-pot-eligible) ? 2px : 1px;
+    border-color: seat.is-winner ? Theme.accent
+                : seat.is-pot-eligible ? Theme.brass
+                : seat.is-active ? Theme.accent
+                : seat.is-thinking ? Theme.accent-amber
+                : Theme.border;
+    drop-shadow-blur: (seat.is-winner || seat.is-pot-eligible) ? 16px : 12px;
+    drop-shadow-color: seat.is-winner ? #22c55e66
+                     : seat.is-pot-eligible ? #c9a45c66
+                     : #00000077;
+    drop-shadow-offset-y: 3px;
+
+    animate border-color { duration: 180ms; easing: ease-out; }
+    animate background { duration: 180ms; easing: ease-out; }
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 1px;
+        alignment: center;
+
+        Text {
+            text: seat.name;
+            color: Theme.text-primary;
+            font-size: 11px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+
+        HorizontalLayout {
+            alignment: space-between;
+            Text {
+                text: "$" + seat.chips;
+                color: Theme.accent;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            Text {
+                text: seat.is-pot-eligible ? "In Pot" : seat.role-label;
+                color: seat.is-pot-eligible ? Theme.brass : Theme.text-muted;
+                font-size: 9px;
+                font-weight: seat.is-pot-eligible ? 700 : 400;
+                overflow: elide;
+            }
+        }
+
+        if seat.status != "" : Text {
+            text: seat.status;
+            color: seat.is-winner ? Theme.accent
+                 : seat.is-thinking ? Theme.accent-amber
+                 : Theme.accent-blue;
+            font-size: 10px;
+            font-weight: seat.is-winner ? 700 : 600;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    // Floating net-profit delta badge above the plate
+    if seat.net-delta-label != "" : Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: -15px;
+        height: 20px;
+        min-width: 48px;
+        border-radius: 10px;
+        background: seat.net-delta-positive ? Theme.accent : Theme.accent-amber;
+        border-width: 1px;
+        border-color: #ffffff55;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: #00000088;
+
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            Text {
+                text: seat.net-delta-label;
+                color: #052e16;
+                font-size: 10px;
+                font-weight: 800;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}
+
+component SeatAvatarCluster inherits Rectangle {
+    in property <SeatData> seat;
+
+    width: 78px;
+    height: 48px;
+    background: transparent;
+
+    SeatAvatar {
+        x: (parent.width - self.width) / 2;
+        y: 0px;
+        role: seat.role;
+        assigned: seat.assigned;
+        selected: seat.is-active;
+        diameter: 46px;
+    }
+
+    // Tucked mini hidden cards beside the portrait
+    Rectangle {
+        x: parent.width - 30px;
+        y: seat.has-cards ? 12px : 4px;
+        width: 30px;
+        height: 32px;
+        background: transparent;
+        opacity: seat.has-cards ? 1.0 : 0.0;
+
+        animate y { duration: 200ms; easing: ease-out; }
+        animate opacity { duration: 180ms; easing: ease-out; }
+
+        MiniCardBack {
+            x: 0px;
+            y: 1px;
+            card-rotation: -10deg;
+        }
+
+        MiniCardBack {
+            x: 9px;
+            y: 1px;
+            card-rotation: 12deg;
+        }
+    }
+
+    if seat.is-dealer : Rectangle {
+        x: 10px;
+        y: 28px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: #f3ede2;
+        border-width: 1.5px;
+        border-color: Theme.brass;
+
+        Text {
+            text: "D";
+            font-family: "Georgia";
+            color: #0f172a;
+            font-size: 10px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+/// Symmetric vertical seat badge:
+/// - Info plate ABOVE the avatar for top/left/right seats (`orbit-y <= 0.35`)
+/// - Info plate BELOW the avatar for bottom-edge seats (`orbit-y > 0.35`)
+export component TableSeatBadge inherits Rectangle {
+    in property <SeatData> seat;
+
+    property <bool> is-bottom-edge: seat.orbit-y > 0.35;
+
+    width: 132px;
+    height: 110px;
+    background: transparent;
+
+    if !root.is-bottom-edge : VerticalLayout {
+        spacing: 5px;
+        alignment: center;
+
+        HorizontalLayout {
+            alignment: center;
+            SeatInfoPlate { seat: root.seat; }
+        }
+        HorizontalLayout {
+            alignment: center;
+            SeatAvatarCluster { seat: root.seat; }
+        }
+    }
+
+    if root.is-bottom-edge : VerticalLayout {
+        spacing: 5px;
+        alignment: center;
+
+        HorizontalLayout {
+            alignment: center;
+            SeatAvatarCluster { seat: root.seat; }
+        }
+        HorizontalLayout {
+            alignment: center;
+            SeatInfoPlate { seat: root.seat; }
+        }
+    }
+}
