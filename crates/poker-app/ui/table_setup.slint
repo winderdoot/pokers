@@ -436,11 +436,12 @@ export component TableSetupView inherits Rectangle {
             property <SeatData> current: root.seats[root.selected-seat-index];
             property <length> seat-cx: canvas.table-cx + current.orbit-x * canvas.orbit-rx;
             property <length> seat-cy: canvas.table-cy + current.orbit-y * canvas.orbit-ry;
-            property <length> raw-x: seat-cx + (current.orbit-x > 0.15 ? -342px : 72px);
+            property <length> popover-w: current.role == "bot-llm" ? 356px : 304px;
+            property <length> raw-x: seat-cx + (current.orbit-x > 0.15 ? -(self.popover-w + 38px) : 72px);
             property <length> raw-y: seat-cy - self.height / 2;
 
-            width: 304px;
-            height: min(canvas.height - 28px, current.role == "bot-llm" ? 560px : 460px);
+            width: self.popover-w;
+            height: min(canvas.height - 28px, current.role == "bot-llm" ? 760px : 460px);
             x: max(16px, min(canvas.width - self.width - 16px, raw-x));
             y: max(14px, min(canvas.height - self.height - 14px, raw-y));
             border-radius: 12px;
@@ -511,8 +512,9 @@ export component TableSetupView inherits Rectangle {
 
                 // Scrollable role catalog with short names & descriptions
                 ScrollView {
-                    vertical-stretch: 1;
-                    content-width: 256px;
+                    vertical-stretch: current.role == "bot-llm" ? 0.45 : 1.0;
+                    min-height: 120px;
+                    content-width: current.role == "bot-llm" ? 308px : 256px;
 
                     VerticalLayout {
                         spacing: 5px;
@@ -611,14 +613,15 @@ export component TableSetupView inherits Rectangle {
 
                 // LLM Model & Persona selector when LLM Bot is chosen
                 if current.role == "bot-llm" : Rectangle {
+                    vertical-stretch: 1.0;
                     border-radius: 8px;
                     background: Theme.bg-dark;
                     border-width: 1px;
                     border-color: #f59e0b55;
 
                     VerticalLayout {
-                        padding: 8px;
-                        spacing: 6px;
+                        padding: 10px;
+                        spacing: 7px;
 
                         HorizontalLayout {
                             alignment: space-between;
@@ -630,7 +633,7 @@ export component TableSetupView inherits Rectangle {
                                 vertical-alignment: center;
                             }
                             SmallPillButton {
-                                label: "Refresh :free";
+                                label: "Refresh";
                                 clicked => { root.refresh-free-models(); }
                             }
                         }
@@ -638,33 +641,38 @@ export component TableSetupView inherits Rectangle {
                         LineEdit {
                             text <=> root.edit-llm-model;
                             placeholder-text: "openrouter/free or model id";
-                            height: 28px;
+                            height: 30px;
                             edited(txt) => {
                                 root.set-seat-llm-config(root.selected-seat-index, txt, current.llm-persona);
                             }
                         }
 
-                        // Quick-pick free models list
+                        // Quick-pick free & budget models list (stretches to fill remaining space)
                         ScrollView {
-                            height: 68px;
-                            content-width: 244px;
+                            vertical-stretch: 1.0;
+                            min-height: 120px;
+                            content-width: 292px;
 
                             VerticalLayout {
-                                spacing: 3px;
+                                spacing: 4px;
+                                padding-right: 4px;
                                 for m in root.free-models : Rectangle {
-                                    height: 22px;
-                                    border-radius: 5px;
-                                    background: current.llm-model == m.id ? #f59e0b2a : (mtouch.has-hover ? Theme.surface-hover : transparent);
+                                    height: 28px;
+                                    border-radius: 6px;
+                                    background: current.llm-model == m.id ? #f59e0b2a : (mtouch.has-hover ? Theme.surface-hover : #ffffff05);
+                                    border-width: current.llm-model == m.id ? 1px : 0px;
+                                    border-color: #f59e0b88;
 
                                     HorizontalLayout {
-                                        padding-left: 6px;
-                                        padding-right: 6px;
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 6px;
                                         alignment: space-between;
 
                                         Text {
                                             text: m.label;
                                             color: current.llm-model == m.id ? Theme.accent-amber : Theme.text-secondary;
-                                            font-size: 10px;
+                                            font-size: 11px;
                                             font-weight: current.llm-model == m.id ? 700 : 500;
                                             vertical-alignment: center;
                                             overflow: elide;
@@ -672,7 +680,8 @@ export component TableSetupView inherits Rectangle {
                                         Text {
                                             text: m.tier;
                                             color: Theme.text-muted;
-                                            font-size: 9px;
+                                            font-size: 10px;
+                                            font-weight: 600;
                                             vertical-alignment: center;
                                         }
                                     }
@@ -690,24 +699,28 @@ export component TableSetupView inherits Rectangle {
                         }
 
                         HorizontalLayout {
-                            spacing: 4px;
+                            spacing: 5px;
                             SmallPillButton {
                                 label: "Balanced";
+                                horizontal-stretch: 1;
                                 selected: current.llm-persona == "balanced";
                                 clicked => { root.set-seat-llm-config(root.selected-seat-index, current.llm-model, "balanced"); }
                             }
                             SmallPillButton {
                                 label: "Shark";
+                                horizontal-stretch: 1;
                                 selected: current.llm-persona == "aggro";
                                 clicked => { root.set-seat-llm-config(root.selected-seat-index, current.llm-model, "aggro"); }
                             }
                             SmallPillButton {
                                 label: "Rock";
+                                horizontal-stretch: 1;
                                 selected: current.llm-persona == "tight";
                                 clicked => { root.set-seat-llm-config(root.selected-seat-index, current.llm-model, "tight"); }
                             }
                             SmallPillButton {
                                 label: "Chaos";
+                                horizontal-stretch: 1;
                                 selected: current.llm-persona == "chaos";
                                 clicked => { root.set-seat-llm-config(root.selected-seat-index, current.llm-model, "chaos"); }
                             }
@@ -716,14 +729,14 @@ export component TableSetupView inherits Rectangle {
                         if root.free-models-status != "" : Text {
                             text: root.free-models-status;
                             color: Theme.text-muted;
-                            font-size: 9px;
+                            font-size: 10px;
                             overflow: elide;
                         }
 
                         if !root.api-key-ok : Text {
                             text: "No API key loaded — configure .env in Options (falls back to Tight Bot).";
                             color: Theme.accent-amber;
-                            font-size: 9px;
+                            font-size: 10px;
                             wrap: word-wrap;
                         }
                     }
