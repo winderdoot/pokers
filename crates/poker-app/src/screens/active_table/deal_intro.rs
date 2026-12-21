@@ -1,3 +1,4 @@
+use poker_engine::Card;
 use slint::SharedString;
 
 use crate::animations::CardAnimation;
@@ -7,9 +8,10 @@ use crate::animations::grand_shuffle::GrandShuffleAnimation;
 use crate::animations::quick_cut::QuickCutAnimation;
 use crate::animations::riffle_shuffle::RiffleShuffleAnimation;
 use crate::animations::timeline::{Stage, StageTimeline};
+use crate::models::card::card_to_slint;
 use crate::models::options::ShuffleStyle;
 use crate::models::seat::seat_orbit;
-use crate::{DealingCardData, DeckPoseData, TableMarkerData};
+use crate::{BoardRevealCardData, DealingCardData, DeckPoseData, TableMarkerData};
 
 const RIFFLE_PLAYBACK_RATE: f32 = 1.45;
 const QUICK_CUT_PLAYBACK_RATE: f32 = 1.25;
@@ -19,9 +21,13 @@ const DEAL_CARD_STAGGER_SECS: f32 = 0.14;
 const DEAL_CARD_FLIGHT_SECS: f32 = 0.24;
 const PICKUP_AND_PARK_SECS: f32 = 0.50;
 
-/// Resting position of the deck directly to the left of the 5 community cards.
-pub const REST_DECK_X_NORM: f32 = -0.60;
-pub const REST_DECK_Y_NORM: f32 = 0.02;
+const BOARD_CARD_STAGGER_SECS: f32 = 0.16;
+const BOARD_STREET_GAP_SECS: f32 = 0.34;
+const BOARD_CARD_FLIGHT_SECS: f32 = 0.50;
+
+/// Resting position of the 72x102 deck directly to the left of the 5 community card slots.
+pub const REST_DECK_X_NORM: f32 = -0.64;
+pub const REST_DECK_Y_NORM: f32 = 0.08;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DealStage {
@@ -232,17 +238,23 @@ impl DealIntroSequencer {
                 };
                 let anim_elapsed = stage_t * anim.duration_secs();
 
-                // Reuse the exact CardAnimation choreography; only scale and anchor differ by style:
-                // - Riffle & QuickCut play compactly right at the dealer's felt spot.
-                // - CasinoWash & Grand play across the felt center and glide to the dealer at the end.
-                let (pos_scale_x, pos_scale_y, offset_x, offset_y) = match self.shuffle_style {
-                    ShuffleStyle::Riffle | ShuffleStyle::QuickCut => (0.55, 0.55, dx, dy),
-                    ShuffleStyle::CasinoWash | ShuffleStyle::Grand => {
-                        let carry_t = ease_in_out_cubic(segment(stage_t, 0.86, 1.0));
-                        (0.92, 0.88, lerp(0.0, dx, carry_t), lerp(0.0, dy, carry_t))
-                    }
-                    ShuffleStyle::Off => return Vec::new(),
-                };
+                let (pos_scale_x, pos_scale_y, card_scale, offset_x, offset_y) =
+                    match self.shuffle_style {
+                        ShuffleStyle::Riffle | ShuffleStyle::QuickCut => {
+                            (0.68, 0.68, 1.0, dx, dy)
+                        }
+                        ShuffleStyle::CasinoWash | ShuffleStyle::Grand => {
+                            let carry_t = ease_in_out_cubic(segment(stage_t, 0.86, 1.0));
+                            (
+                                0.92,
+                                0.88,
+                                1.0,
+                                lerp(0.0, dx, carry_t),
+                                lerp(0.0, dy, carry_t),
+                            )
+                        }
+                        ShuffleStyle::Off => return Vec::new(),
+                    };
 
                 (0..anim.card_count())
                     .map(|idx| {
@@ -251,7 +263,7 @@ impl DealIntroSequencer {
                             x_norm: (tr.x / 430.0) * pos_scale_x + offset_x,
                             y_norm: (tr.y / 200.0) * pos_scale_y + offset_y,
                             rotation_deg: tr.rotation_deg,
-                            scale: tr.scale,
+                            scale: tr.scale * card_scale,
                             opacity: tr.opacity,
                         }
                     })
@@ -288,7 +300,7 @@ impl DealIntroSequencer {
                         x_norm,
                         y_norm,
                         rotation_deg,
-                        scale: lerp(0.85, 1.0, eased),
+                        scale: lerp(1.0, 0.62, eased),
                         opacity: 1.0,
                     });
                 }
@@ -305,9 +317,9 @@ impl DealIntroSequencer {
                     let is_viewer = self.viewer_seat == Some(a.seat);
                     let (end_x, end_y, end_scale) = if is_viewer {
                         let dock_x = if a.card_slot == 0 { -0.08 } else { 0.08 };
-                        (dock_x, 1.52, 1.45)
+                        (dock_x, 1.52, 1.22)
                     } else {
-                        (ox * 1.15, oy * 1.24, 0.62)
+                        (ox * 1.15, oy * 1.24, 0.36)
                     };
 
                     let fan_deg = if a.card_slot == 0 { -8.0 } else { 8.0 };
@@ -317,13 +329,140 @@ impl DealIntroSequencer {
                         x_norm: lerp(lx, end_x, eased),
                         y_norm: lerp(ly, end_y, eased) - arch(stage_t) * 0.08,
                         rotation_deg: fan_deg,
-                        scale: lerp(1.0, end_scale, eased),
+                        scale: lerp(0.62, end_scale, eased),
                         opacity: fade_out,
                     });
                 }
                 cards
             }
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PendingBoardCard {
+    slot_index: usize,
+    card: Card,
+    launch_time: f32,
+}
+
+/// Animates newly dealt community cards (Flop, Turn, River) flying from the top of
+/// the resting deck to their board slots and flipping face-up mid-flight.
+#[derive(Debug, Default, Clone)]
+pub struct BoardRevealSequencer {
+    pending: Vec<PendingBoardCard>,
+    elapsed: f32,
+    total_duration: f32,
+    landed_count: usize,
+}
+
+impl BoardRevealSequencer {
+    pub fn clear(&mut self) {
+        self.pending.clear();
+        self.elapsed = 0.0;
+        self.total_duration = 0.0;
+        self.landed_count = 0;
+    }
+
+    /// Queues a newly dealt street's cards starting at `start_slot` (`0` for Flop, `3` for Turn, `4` for River).
+    pub fn enqueue_street(&mut self, start_slot: usize, cards: &[Card]) {
+        if cards.is_empty() {
+            return;
+        }
+        let base_launch = if self.is_active() {
+            self.total_duration + BOARD_STREET_GAP_SECS
+        } else {
+            self.pending.clear();
+            self.elapsed = 0.0;
+            self.total_duration = 0.0;
+            0.0
+        };
+
+        for (i, &card) in cards.iter().enumerate() {
+            let launch_time = base_launch + i as f32 * BOARD_CARD_STAGGER_SECS;
+            self.pending.push(PendingBoardCard {
+                slot_index: start_slot + i,
+                card,
+                launch_time,
+            });
+            self.total_duration = self.total_duration.max(launch_time + BOARD_CARD_FLIGHT_SECS);
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        !self.pending.is_empty() && self.elapsed < self.total_duration
+    }
+
+    /// Number of board slots that have finished flying and should be shown on the static board.
+    pub fn visible_board_count(&self, engine_board_len: usize) -> usize {
+        if !self.is_active() {
+            engine_board_len
+        } else {
+            self.landed_count.min(engine_board_len)
+        }
+    }
+
+    /// Advances the board reveal by `dt_secs`.
+    /// Returns `(still_running, landed_count_changed)`.
+    pub fn tick(&mut self, dt_secs: f32) -> (bool, bool) {
+        if !self.is_active() {
+            return (false, false);
+        }
+        let prev_landed = self.landed_count;
+        self.elapsed += dt_secs;
+
+        let mut max_landed = self.landed_count;
+        for item in &self.pending {
+            if self.elapsed >= item.launch_time + BOARD_CARD_FLIGHT_SECS {
+                max_landed = max_landed.max(item.slot_index + 1);
+            }
+        }
+        self.landed_count = max_landed;
+
+        let still_running = self.elapsed < self.total_duration;
+        if !still_running {
+            self.pending.clear();
+        }
+        (still_running, self.landed_count != prev_landed || !still_running)
+    }
+
+    /// Immediately lands all in-flight board cards.
+    pub fn finish_immediately(&mut self) {
+        for item in &self.pending {
+            self.landed_count = self.landed_count.max(item.slot_index + 1);
+        }
+        self.elapsed = self.total_duration;
+        self.pending.clear();
+    }
+
+    /// Returns all community cards currently flying from the deck to their board slot.
+    pub fn flying_cards(&self) -> Vec<BoardRevealCardData> {
+        if !self.is_active() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for item in &self.pending {
+            if self.elapsed < item.launch_time
+                || self.elapsed >= item.launch_time + BOARD_CARD_FLIGHT_SECS
+            {
+                continue;
+            }
+            let t = segment(
+                self.elapsed,
+                item.launch_time,
+                item.launch_time + BOARD_CARD_FLIGHT_SECS,
+            );
+            let eased = ease_out_cubic(t);
+            let face_up = t >= 0.32;
+            out.push(BoardRevealCardData {
+                slot_index: item.slot_index as i32,
+                card: card_to_slint(item.card, face_up, true),
+                progress: eased,
+                arc_lift: arch(eased),
+                rotation_deg: lerp(-12.0, 0.0, eased),
+            });
+        }
+        out
     }
 }
 
@@ -444,6 +583,38 @@ mod tests {
         assert!(intro.tick(0.05));
         assert!(intro.deck_pose().visible);
         assert!(!intro.dealing_cards().is_empty());
+    }
+
+    #[test]
+    fn board_reveal_flies_from_deck_flips_mid_flight_and_lands() {
+        use poker_engine::{Rank, Suit};
+        let mut rev = BoardRevealSequencer::default();
+        let flop = [
+            Card::new(Rank::Ace, Suit::Spades),
+            Card::new(Rank::King, Suit::Hearts),
+            Card::new(Rank::Queen, Suit::Diamonds),
+        ];
+        rev.enqueue_street(0, &flop);
+        assert!(rev.is_active());
+        assert_eq!(rev.visible_board_count(3), 0);
+
+        // Early in flight: card 0 is still face-down leaving the deck.
+        rev.tick(0.05);
+        let early = rev.flying_cards();
+        assert_eq!(early.len(), 1);
+        assert!(!early[0].card.face_up);
+
+        // Past flip point: card 0 flips face-up mid-flight.
+        rev.tick(0.20);
+        let mid = rev.flying_cards();
+        assert!(mid[0].card.face_up);
+
+        // Finish all 3 cards.
+        let (still_running, changed) = rev.tick(2.0);
+        assert!(!still_running);
+        assert!(changed);
+        assert_eq!(rev.visible_board_count(3), 3);
+        assert!(rev.flying_cards().is_empty());
     }
 
     #[test]

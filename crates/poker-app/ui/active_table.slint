@@ -1,11 +1,11 @@
 import { Slider } from "std-widgets.slint";
-import { Theme, SeatData, CardData, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData } from "theme.slint";
+import { Theme, SeatData, CardData, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
 import { PlayingCard } from "playing_card.slint";
 import { PokerTableSurface } from "poker_table.slint";
 import { TableSeatBadge } from "seat_badge.slint";
 import { PotStrip, PotInspectorCard, PayoutSummaryBanner } from "pot_display.slint";
 import { StagePromptBanner, ShowdownHandCluster, WinnerSpotlightBanner, FlyingChipPacket } from "showdown_overlay.slint";
-import { TableChipMarker, TableDeckStack, DealingCardSprite } from "table_props.slint";
+import { TableChipMarker, TableDeckStack, DealingCardSprite, FlyingBoardCard } from "table_props.slint";
 
 component SmallToolbarButton inherits Rectangle {
     in property <string> label;
@@ -92,6 +92,7 @@ export component ActiveTableView inherits Rectangle {
     in property <[TableMarkerData]> table-markers;
     in property <DeckPoseData> deck-pose;
     in property <[DealingCardData]> dealing-cards;
+    in property <[BoardRevealCardData]> board-reveal-cards;
     in property <bool> deal-intro-active: false;
     in property <string> stage-title: "";
     in property <string> stage-prompt: "";
@@ -254,11 +255,10 @@ export component ActiveTableView inherits Rectangle {
                             face-up: card.face-up;
                             highlighted: card.highlighted;
                             highlight-color: Theme.rarity-color(card.highlight-tier);
-                            y: !card.dealt ? -28px : (card.highlighted ? -10px : 0px);
+                            y: card.highlighted ? -10px : 0px;
                             opacity: card.dealt ? 1.0 : 0.0;
 
                             animate y { duration: 220ms; easing: ease-out; }
-                            animate opacity { duration: 200ms; easing: ease-out; }
                         }
                     }
                 }
@@ -331,6 +331,15 @@ export component ActiveTableView inherits Rectangle {
         // Animated dealing / pick-up cards rotating toward each player
         for card in root.dealing-cards : DealingCardSprite {
             card: card;
+            table-cx: table-area.table-cx;
+            table-cy: table-area.table-cy;
+            half-w: table-rail.width / 2;
+            half-h: table-rail.height / 2;
+        }
+
+        // Community cards flying from the top of the resting deck and flipping onto their slots
+        for reveal in root.board-reveal-cards : FlyingBoardCard {
+            reveal: reveal;
             table-cx: table-area.table-cx;
             table-cy: table-area.table-cy;
             half-w: table-rail.width / 2;

@@ -160,3 +160,11 @@ export struct DealingCardData {
     scale: float,
     opacity: float,
 }
+
+export struct BoardRevealCardData {
+    slot-index: int,        // 0..4 community card slot
+    card: CardData,
+    progress: float,        // 0.0 (at deck) -> 1.0 (at community slot)
+    arc-lift: float,        // 0.0..1.0 parabolic lift
+    rotation-deg: float,
+}

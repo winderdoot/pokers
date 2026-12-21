@@ -1,4 +1,4 @@
-import { Theme, SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData } from "theme.slint";
+import { Theme, SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
 import { LauncherView } from "launcher.slint";
 import { TableSetupView } from "table_setup.slint";
 import { ActiveTableView } from "active_table.slint";
@@ -6,7 +6,7 @@ import { DeckViewerView } from "deck_viewer.slint";
 import { AnimationViewerView } from "animation_viewer.slint";
 import { OptionsModal } from "options_modal.slint";
 
-export { SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData }
+export { SeatData, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData }
 
 export component AppWindow inherits Window {
     title: "Poker Table Simulator";
@@ -46,6 +46,7 @@ export component AppWindow inherits Window {
     in property <[TableMarkerData]> table-markers;
     in property <DeckPoseData> deck-pose;
     in property <[DealingCardData]> dealing-cards;
+    in property <[BoardRevealCardData]> board-reveal-cards;
     in property <bool> deal-intro-active: false;
     in property <string> stage-title: "";
     in property <string> stage-prompt: "";
@@ -143,6 +144,7 @@ export component AppWindow inherits Window {
         table-markers: root.table-markers;
         deck-pose: root.deck-pose;
         dealing-cards: root.dealing-cards;
+        board-reveal-cards: root.board-reveal-cards;
         deal-intro-active: root.deal-intro-active;
         stage-title: root.stage-title;
         stage-prompt: root.stage-prompt;

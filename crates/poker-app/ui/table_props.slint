@@ -1,33 +1,45 @@
-import { Theme, TableMarkerData, DeckPoseData, DealingCardData } from "theme.slint";
+import { Theme, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
+import { PlayingCard } from "playing_card.slint";
 
 component CardBackGraphic inherits Rectangle {
     in property <angle> card-rotation: 0deg;
 
-    border-radius: 5px;
+    border-radius: 7px;
     background: #f8fafc;
-    drop-shadow-blur: 8px;
+    drop-shadow-blur: 10px;
     drop-shadow-color: #00000077;
-    drop-shadow-offset-y: 2px;
+    drop-shadow-offset-y: 3px;
     transform-rotation: card-rotation;
 
     Rectangle {
-        x: 2.5px;
-        y: 2.5px;
-        width: parent.width - 5px;
-        height: parent.height - 5px;
-        border-radius: 3px;
+        x: 3.5px;
+        y: 3.5px;
+        width: parent.width - 7px;
+        height: parent.height - 7px;
+        border-radius: 4.5px;
         background: @linear-gradient(135deg, #1e3a5f 0%, #0f172a 100%);
-        border-width: 1px;
+        border-width: 1.5px;
         border-color: #22c55e88;
 
-        Text {
-            text: "♦";
-            color: #22c55e66;
-            font-size: 13px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            width: 100%;
-            height: 100%;
+        Rectangle {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            height: parent.height - 8px;
+            border-radius: 2.5px;
+            background: transparent;
+            border-width: 1px;
+            border-color: #94a3b844;
+
+            Text {
+                text: "♦";
+                color: #22c55e66;
+                font-size: 24px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                width: 100%;
+                height: 100%;
+            }
         }
     }
 }
@@ -84,7 +96,7 @@ export component TableChipMarker inherits Rectangle {
     }
 }
 
-/// Stacked card deck on the felt (rests beside the community cards and slides from the dealer).
+/// Stacked card deck on the felt (matches the 72x102 community card slot size).
 export component TableDeckStack inherits Rectangle {
     in property <DeckPoseData> pose;
     in property <length> table-cx;
@@ -92,8 +104,8 @@ export component TableDeckStack inherits Rectangle {
     in property <length> half-w;
     in property <length> half-h;
 
-    width: 46px;
-    height: 64px;
+    width: 72px;
+    height: 102px;
     x: root.table-cx + pose.x-norm * root.half-w - self.width / 2;
     y: root.table-cy + pose.y-norm * root.half-h - self.height / 2;
     background: transparent;
@@ -102,14 +114,14 @@ export component TableDeckStack inherits Rectangle {
     // Subtle 3D deck stack depth layers
     CardBackGraphic {
         x: 0px;
-        y: 4px;
+        y: 5px;
         width: parent.width;
         height: parent.height;
     }
 
     CardBackGraphic {
         x: 0px;
-        y: 2px;
+        y: 2.5px;
         width: parent.width;
         height: parent.height;
     }
@@ -122,7 +134,7 @@ export component TableDeckStack inherits Rectangle {
     }
 }
 
-/// Single animated face-down card gliding and rotating toward its recipient during the deal.
+/// Single animated face-down card gliding and rotating during shuffle & deal (same 72x102 base size as deck).
 export component DealingCardSprite inherits Rectangle {
     in property <DealingCardData> card;
     in property <length> table-cx;
@@ -130,8 +142,8 @@ export component DealingCardSprite inherits Rectangle {
     in property <length> half-w;
     in property <length> half-h;
 
-    width: 38px;
-    height: 54px;
+    width: 72px;
+    height: 102px;
     x: root.table-cx + card.x-norm * root.half-w - self.width / 2;
     y: root.table-cy + card.y-norm * root.half-h - self.height / 2;
     background: transparent;
@@ -142,5 +154,37 @@ export component DealingCardSprite inherits Rectangle {
         width: parent.width;
         height: parent.height;
         card-rotation: card.rotation-deg * 1deg;
+    }
+}
+
+/// Community card flying from the top of the resting deck to its board slot and flipping face-up mid-flight.
+export component FlyingBoardCard inherits Rectangle {
+    in property <BoardRevealCardData> reveal;
+    in property <length> table-cx;
+    in property <length> table-cy;
+    in property <length> half-w;
+    in property <length> half-h;
+    in property <float> deck-x-norm: -0.64;
+    in property <float> deck-y-norm: 0.08;
+
+    property <length> start-x: root.table-cx + root.deck-x-norm * root.half-w;
+    property <length> start-y: root.table-cy + root.deck-y-norm * root.half-h;
+    property <length> end-x: root.table-cx + (reveal.slot-index - 2) * 82px;
+    property <length> end-y: root.table-cy + 14px;
+
+    width: 72px;
+    height: 102px;
+    x: root.start-x + (root.end-x - root.start-x) * reveal.progress - self.width / 2;
+    y: root.start-y + (root.end-y - root.start-y) * reveal.progress - reveal.arc-lift * 28px - self.height / 2;
+    background: transparent;
+
+    PlayingCard {
+        width: 72px;
+        height: 102px;
+        rank: reveal.card.rank;
+        suit: reveal.card.suit;
+        suit-index: reveal.card.suit-index;
+        face-up: reveal.card.face-up;
+        card-rotation: reveal.rotation-deg * 1deg;
     }
 }

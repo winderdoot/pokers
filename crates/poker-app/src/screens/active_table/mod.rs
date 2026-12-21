@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use poker_engine::{
     BlindKind, BlindLevel, BlindSchedule, Bot, CallingStationBot, ForcedBets, GameEvent,
-    LegalActions, PlayerAction, RandomBot, SeatStatus, Table, TableConfig, TablePhase,
+    LegalActions, PlayerAction, RandomBot, SeatStatus, Street, Table, TableConfig, TablePhase,
     TexasHoldem, TightAggressiveBot,
 };
 use rand::SeedableRng;
@@ -20,7 +20,9 @@ use crate::models::card::{
 };
 use crate::models::options::{GameOptions, PayoutPacing, ShuffleStyle};
 use crate::models::seat::{DEFAULT_STARTING_CHIPS, SeatRole, SeatRoster};
-use crate::screens::active_table::deal_intro::{DealIntroSequencer, build_table_markers};
+use crate::screens::active_table::deal_intro::{
+    BoardRevealSequencer, DealIntroSequencer, build_table_markers,
+};
 use crate::screens::active_table::payouts::{
     PotDescriptor, PotKind, SeatNetOutcome, compute_seat_net_outcomes, describe_pots,
 };
@@ -29,8 +31,8 @@ use crate::screens::active_table::showdown::{
     WinnerSpotlightState,
 };
 use crate::{
-    AppWindow, CardData, DealingCardData, DeckPoseData, FlyingChipData, PotData, ShowdownHandData,
-    TableMarkerData,
+    AppWindow, BoardRevealCardData, CardData, DealingCardData, DeckPoseData, FlyingChipData,
+    PotData, ShowdownHandData, TableMarkerData,
 };
 
 const RESOLUTION_FRAME_INTERVAL_MS: u64 = 16;
@@ -85,6 +87,7 @@ pub struct ActiveTableState {
     bb_seat: Option<usize>,
     dealt_seats: Vec<usize>,
     deal_intro: DealIntroSequencer,
+    board_reveal: BoardRevealSequencer,
     resolution: HandResolutionSequencer,
 }
 
@@ -107,6 +110,7 @@ impl ActiveTableState {
             bb_seat: None,
             dealt_seats: Vec::new(),
             deal_intro: DealIntroSequencer::default(),
+            board_reveal: BoardRevealSequencer::default(),
             resolution: HandResolutionSequencer::default(),
         }
     }
@@ -130,6 +134,7 @@ impl ActiveTableState {
             bb_seat: None,
             dealt_seats: Vec::new(),
             deal_intro: DealIntroSequencer::default(),
+            board_reveal: BoardRevealSequencer::default(),
             resolution: HandResolutionSequencer::default(),
         }
     }
@@ -168,6 +173,7 @@ impl ActiveTableState {
         self.bb_seat = None;
         self.dealt_seats.clear();
         self.deal_intro.clear();
+        self.board_reveal.clear();
         self.resolution.clear();
 
         self.start_next_hand(roster);
@@ -200,6 +206,7 @@ impl ActiveTableState {
         self.bb_seat = None;
         self.dealt_seats.clear();
         self.deal_intro.clear();
+        self.board_reveal.clear();
         self.resolution.clear();
 
         if let Ok(events) = table.start_hand(&mut self.rng) {
@@ -239,47 +246,70 @@ impl ActiveTableState {
         self.selected_pot.map_or(-1, |idx| idx as i32)
     }
 
-    /// Returns `true` if any timed table animation (deal intro or showdown/payout) is playing.
+    /// Returns `true` if any timed table animation (deal intro, board reveal, or showdown/payout) is playing.
     pub fn is_animating(&self) -> bool {
-        self.deal_intro.is_active() || self.resolution.is_animating()
+        self.deal_intro.is_active()
+            || self.board_reveal.is_active()
+            || self.resolution.is_animating()
     }
 
     pub fn is_deal_intro_active(&self) -> bool {
         self.deal_intro.is_active()
     }
 
-    /// Advances the active timed animation by `dt_secs`.
+    pub fn is_board_reveal_active(&self) -> bool {
+        self.board_reveal.is_active()
+    }
+
+    /// Advances the active timed animation by `dt_secs` in strict sequence:
+    /// `deal_intro` -> `board_reveal` -> `resolution`.
     ///
     /// Returns `(still_running, discrete_state_changed)` so the 60 FPS timer can
     /// perform a minimal in-place animation update when `discrete_state_changed` is `false`.
     pub fn tick_animations(&mut self, dt_secs: f32, roster: &mut SeatRoster) -> (bool, bool) {
-        let was_deal_active = self.deal_intro.is_active();
+        if self.deal_intro.is_active() {
+            self.deal_intro.tick(dt_secs);
+            let deal_finished = !self.deal_intro.is_active();
+            if deal_finished {
+                self.sync_roster(roster);
+            }
+            return (self.is_animating(), deal_finished);
+        }
+
+        if self.board_reveal.is_active() {
+            let (_, board_changed) = self.board_reveal.tick(dt_secs);
+            if board_changed {
+                self.sync_roster(roster);
+            }
+            return (self.is_animating(), board_changed);
+        }
+
         let prev_res_key = self.resolution.discrete_state_key();
-
-        let still_running = if was_deal_active {
-            self.deal_intro.tick(dt_secs) || self.resolution.is_animating()
-        } else {
-            self.resolution.tick(dt_secs)
-        };
-
-        let deal_finished_now = was_deal_active && !self.deal_intro.is_active();
+        let still_running = self.resolution.tick(dt_secs);
         let res_changed = self.resolution.discrete_state_key() != prev_res_key;
-        let discrete_changed = deal_finished_now || res_changed;
 
-        if discrete_changed {
+        if res_changed {
             self.sync_roster(roster);
         }
 
-        (still_running, discrete_changed)
+        (still_running, res_changed)
     }
 
     pub fn active_frame_kind(&self) -> ActiveFrameKind {
         self.resolution.active_frame_kind()
     }
 
-    /// Speeds up (1st click) or finishes (2nd click) the round-start shuffle & deal animation.
+    /// Speeds up (1st click) or finishes (2nd click) the round-start shuffle & deal animation,
+    /// or finishes an in-flight board reveal on click.
     pub fn speed_up_deal_on_click(&mut self, roster: &mut SeatRoster) -> bool {
-        let handled = self.deal_intro.speed_up_on_click();
+        let handled = if self.deal_intro.is_active() {
+            self.deal_intro.speed_up_on_click()
+        } else if self.board_reveal.is_active() {
+            self.board_reveal.finish_immediately();
+            true
+        } else {
+            false
+        };
         if handled {
             self.sync_roster(roster);
         }
@@ -309,9 +339,10 @@ impl ActiveTableState {
             .sample_duration(&mut self.rng)
     }
 
-    /// Returns `true` if the currently acting seat is controlled by a bot (and deal intro finished).
+    /// Returns `true` if the currently acting seat is controlled by a bot
+    /// (and no deal/board reveal animation is currently in progress).
     pub fn is_bots_turn(&self) -> bool {
-        if self.deal_intro.is_active() {
+        if self.deal_intro.is_active() || self.board_reveal.is_active() {
             return false;
         }
         let Some(TablePhase::AwaitingAction(seat)) = self.phase() else {
@@ -396,7 +427,7 @@ impl ActiveTableState {
     }
 
     pub fn active_human_legal_actions(&self) -> Option<LegalActions> {
-        if self.deal_intro.is_active() {
+        if self.deal_intro.is_active() || self.board_reveal.is_active() {
             return None;
         }
         let table = self.table.as_ref()?;
@@ -486,6 +517,9 @@ impl ActiveTableState {
     }
 
     pub fn showdown_hands_vec(&self) -> Vec<ShowdownHandData> {
+        if self.board_reveal.is_active() {
+            return Vec::new();
+        }
         let seat_count = self.table.as_ref().map_or(0, |t| t.seats().len());
         self.resolution.showdown_hands(seat_count)
     }
@@ -510,17 +544,28 @@ impl ActiveTableState {
         self.deal_intro.dealing_cards()
     }
 
+    pub fn board_reveal_cards_vec(&self) -> Vec<BoardRevealCardData> {
+        self.board_reveal.flying_cards()
+    }
+
     pub fn community_cards_vec(&self) -> Vec<CardData> {
         let board = self
             .table
             .as_ref()
             .map(|t| t.player_view(self.viewer_seat.unwrap_or(0)).board)
             .unwrap_or_default();
-        let highlights = self.resolution.board_highlights();
+        let visible_count = self.board_reveal.visible_board_count(board.len());
+        let highlights = if self.board_reveal.is_active() {
+            [(false, 0); 5]
+        } else {
+            self.resolution.board_highlights()
+        };
 
         let mut cards = Vec::with_capacity(5);
         for (i, &(hl, tier)) in highlights.iter().enumerate() {
-            if let Some(&card) = board.get(i) {
+            if i < visible_count
+                && let Some(&card) = board.get(i)
+            {
                 cards.push(card_to_slint_highlighted(card, true, true, hl, tier));
             } else {
                 cards.push(empty_card_slot());
@@ -538,6 +583,9 @@ impl ActiveTableState {
     }
 
     pub fn stage_banner(&self) -> StageBannerState {
+        if self.board_reveal.is_active() {
+            return StageBannerState::default();
+        }
         self.resolution.stage_banner()
     }
 
@@ -628,14 +676,14 @@ impl ActiveTableState {
             let Some(ps) = view.seats.get(i) else {
                 continue;
             };
+            let dealing_busy = self.deal_intro.is_active() || self.board_reveal.is_active();
             ui_seat.chips = ps.stack as i32;
             ui_seat.is_dealer = view.dealer == i;
-            ui_seat.is_active = !self.deal_intro.is_active() && acting == Some(i);
-            ui_seat.is_thinking =
-                !self.deal_intro.is_active() && acting == Some(i) && ui_seat.role.is_bot();
+            ui_seat.is_active = !dealing_busy && acting == Some(i);
+            ui_seat.is_thinking = !dealing_busy && acting == Some(i) && ui_seat.role.is_bot();
             ui_seat.has_cards = !self.deal_intro.is_active()
                 && matches!(ps.status, SeatStatus::Active | SeatStatus::AllIn)
-                && !showdown_seats.contains(&i);
+                && (self.board_reveal.is_active() || !showdown_seats.contains(&i));
             ui_seat.is_pot_eligible = eligible_highlight.contains(&i);
 
             let outcome = self.seat_net_outcomes.get(i).and_then(|o| o.as_ref());
@@ -749,6 +797,14 @@ impl ActiveTableState {
                     self.push_log(format!("• {name}: {badge}"));
                 }
                 GameEvent::StreetDealt { street, cards } => {
+                    let start_slot = match street {
+                        Street::Flop => 0,
+                        Street::Turn => 3,
+                        Street::River => 4,
+                        Street::Preflop => 0,
+                    };
+                    self.board_reveal.enqueue_street(start_slot, cards);
+
                     let formatted: Vec<String> =
                         cards.iter().copied().map(format_card_pretty).collect();
                     self.push_log(format!("• {street}: {}", formatted.join(" ")));
@@ -864,6 +920,7 @@ struct ActiveTableUiModels {
     showdown_hands: Rc<VecModel<ShowdownHandData>>,
     table_markers: Rc<VecModel<TableMarkerData>>,
     dealing_cards: Rc<VecModel<DealingCardData>>,
+    board_reveal_cards: Rc<VecModel<BoardRevealCardData>>,
     community_cards: Rc<VecModel<CardData>>,
     hand_log: Rc<VecModel<SharedString>>,
     synced_log_version: Cell<u64>,
@@ -877,6 +934,7 @@ impl ActiveTableUiModels {
             showdown_hands: Rc::new(VecModel::default()),
             table_markers: Rc::new(VecModel::default()),
             dealing_cards: Rc::new(VecModel::default()),
+            board_reveal_cards: Rc::new(VecModel::default()),
             community_cards: Rc::new(VecModel::default()),
             hand_log: Rc::new(VecModel::default()),
             synced_log_version: Cell::new(u64::MAX),
@@ -889,6 +947,7 @@ impl ActiveTableUiModels {
         ui.set_showdown_hands(ModelRc::from(self.showdown_hands.clone()));
         ui.set_table_markers(ModelRc::from(self.table_markers.clone()));
         ui.set_dealing_cards(ModelRc::from(self.dealing_cards.clone()));
+        ui.set_board_reveal_cards(ModelRc::from(self.board_reveal_cards.clone()));
         ui.set_community_cards(ModelRc::from(self.community_cards.clone()));
         ui.set_hand_log(ModelRc::from(self.hand_log.clone()));
     }
@@ -916,6 +975,11 @@ fn sync_animation_frame_to_ui(
     if state.is_deal_intro_active() {
         ui.set_deck_pose(state.deck_pose());
         sync_vec_model(&models.dealing_cards, state.dealing_cards_vec());
+        return;
+    }
+
+    if state.is_board_reveal_active() {
+        sync_vec_model(&models.board_reveal_cards, state.board_reveal_cards_vec());
         return;
     }
 
@@ -956,6 +1020,7 @@ fn sync_active_table_to_ui(
     sync_vec_model(&models.table_markers, state.table_markers_vec());
     ui.set_deck_pose(state.deck_pose());
     sync_vec_model(&models.dealing_cards, state.dealing_cards_vec());
+    sync_vec_model(&models.board_reveal_cards, state.board_reveal_cards_vec());
     ui.set_deal_intro_active(state.is_deal_intro_active());
 
     let stage_banner = state.stage_banner();
@@ -1586,6 +1651,9 @@ mod tests {
         state.speed_up_deal_on_click(&mut roster);
 
         for _ in 0..50 {
+            if state.is_board_reveal_active() {
+                state.tick_animations(5.0, &mut roster);
+            }
             match state.phase() {
                 Some(TablePhase::BetweenHands) | Some(TablePhase::Finished { .. }) => break,
                 Some(TablePhase::AwaitingAction(_)) => {
