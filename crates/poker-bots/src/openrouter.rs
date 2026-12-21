@@ -55,6 +55,10 @@ struct StreamChoice {
 struct StreamDelta {
     #[serde(default)]
     content: Option<String>,
+    #[serde(default)]
+    reasoning: Option<String>,
+    #[serde(default)]
+    reasoning_content: Option<String>,
 }
 
 /// Calls OpenRouter for a poker decision, streaming partial `"thought"` updates to `on_thought`
@@ -97,8 +101,9 @@ where
     let payload = json!({
         "model": model,
         "stream": true,
-        "max_tokens": 220,
+        "max_tokens": 800,
         "temperature": req.persona.temperature(),
+        "reasoning": { "effort": "low" },
         "messages": [
             { "role": "system", "content": system_prompt },
             { "role": "user", "content": user_prompt }
@@ -152,9 +157,10 @@ where
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    let full_text = if content_type.contains("text/event-stream") {
+    let (full_text, reasoning_text) = if content_type.contains("text/event-stream") {
         let reader = BufReader::new(response.into_body().into_reader());
         let mut accumulated = String::new();
+        let mut accumulated_reasoning = String::new();
         let mut last_emitted = String::new();
 
         for line in reader.lines().map_while(Result::ok) {
@@ -168,37 +174,63 @@ where
             }
             if let Ok(chunk) = serde_json::from_str::<StreamChunk>(data) {
                 for choice in chunk.choices {
-                    if let Some(delta) = choice.delta.and_then(|d| d.content) {
-                        accumulated.push_str(&delta);
-                    } else if let Some(msg) = choice.message.and_then(|d| d.content) {
-                        accumulated.push_str(&msg);
+                    let delta = choice.delta.or(choice.message);
+                    if let Some(d) = delta {
+                        if let Some(c) = d.content {
+                            accumulated.push_str(&c);
+                        }
+                        if let Some(r) = d.reasoning.or(d.reasoning_content) {
+                            accumulated_reasoning.push_str(&r);
+                        }
                     }
                 }
-                if let Some(thought) = extract_streaming_thought(&accumulated)
-                    && thought != last_emitted
-                {
-                    last_emitted.clone_from(&thought);
-                    on_thought(&thought);
+                if let Some(thought) = extract_streaming_thought(&accumulated) {
+                    if thought != last_emitted {
+                        last_emitted.clone_from(&thought);
+                        on_thought(&thought);
+                    }
+                } else if !accumulated_reasoning.is_empty() {
+                    // Stream a compact tail of reasoning tokens live while waiting for JSON content.
+                    let preview = compact_reasoning_preview(&accumulated_reasoning);
+                    if !preview.is_empty() && preview != last_emitted {
+                        last_emitted.clone_from(&preview);
+                        on_thought(&preview);
+                    }
                 }
             }
         }
-        accumulated
+        (accumulated, accumulated_reasoning)
     } else {
         // Non-streaming JSON response fallback (some providers ignore `stream: true`).
         let body = response
             .into_body()
             .read_to_string()
             .unwrap_or_default();
-        serde_json::from_str::<StreamChunk>(&body)
-            .ok()
+        let parsed = serde_json::from_str::<StreamChunk>(&body).ok();
+        let delta = parsed
             .and_then(|c| c.choices.into_iter().next())
-            .and_then(|ch| ch.message.or(ch.delta))
-            .and_then(|d| d.content)
-            .unwrap_or(body)
+            .and_then(|ch| ch.message.or(ch.delta));
+        let content = delta
+            .as_ref()
+            .and_then(|d| d.content.clone())
+            .unwrap_or(body);
+        let reasoning = delta
+            .and_then(|d| d.reasoning.or(d.reasoning_content))
+            .unwrap_or_default();
+        (content, reasoning)
     };
 
-    match parse_llm_response(&full_text, legal) {
-        Ok((action, thought)) => {
+    let parse_source = if full_text.trim().is_empty() && !reasoning_text.trim().is_empty() {
+        reasoning_text.as_str()
+    } else {
+        full_text.as_str()
+    };
+
+    match parse_llm_response(parse_source, legal) {
+        Ok((action, mut thought)) => {
+            if thought.is_empty() && !reasoning_text.is_empty() {
+                thought = compact_reasoning_preview(&reasoning_text);
+            }
             if !thought.is_empty() {
                 on_thought(&thought);
             }
@@ -209,11 +241,29 @@ where
                 fallback_note: None,
             }
         }
-        Err(parse_err) => fallback_decision(
-            view,
-            rng,
-            format!("OpenRouter output parse error ({parse_err})"),
-        ),
+        Err(parse_err) => {
+            let preview: String = parse_source.trim().chars().take(80).collect();
+            let detail = if preview.is_empty() {
+                format!("OpenRouter output parse error ({parse_err}; empty response)")
+            } else {
+                format!("OpenRouter output parse error ({parse_err}; got: \"{preview}\")")
+            };
+            fallback_decision(view, rng, detail)
+        }
+    }
+}
+
+fn compact_reasoning_preview(raw: &str) -> String {
+    let single_line: String = raw
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let chars: Vec<char> = single_line.chars().collect();
+    if chars.len() <= 160 {
+        single_line
+    } else {
+        let tail: String = chars[chars.len() - 157..].iter().collect();
+        format!("...{tail}")
     }
 }
 

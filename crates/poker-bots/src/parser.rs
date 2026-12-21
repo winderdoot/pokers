@@ -27,31 +27,48 @@ struct RawLlmAction {
 /// Attempts to parse an LLM response into a legal [`PlayerAction`] + short thought string.
 ///
 /// Handles `<think>...</think>` blocks, markdown code fences, extra prose around JSON,
-/// and out-of-range bet/raise sizes (automatically clamped into `[min, max]`).
+/// out-of-range bet/raise sizes (automatically clamped into `[min, max]`), and a plain-text
+/// fallback for small models that occasionally ignore JSON formatting.
 pub fn parse_llm_response(raw: &str, legal: LegalActions) -> Result<(PlayerAction, String), String> {
     let cleaned = strip_thinking_and_fences(raw);
-    let json_slice = extract_first_json_object(&cleaned)
-        .ok_or_else(|| "no JSON object found in model output".to_string())?;
+    if let Some(json_slice) = extract_first_json_object(&cleaned)
+        && let Ok(parsed) = serde_json::from_str::<RawLlmAction>(json_slice)
+    {
+        let thought = parsed
+            .thought
+            .or(parsed.reason)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
 
-    let parsed: RawLlmAction =
-        serde_json::from_str(json_slice).map_err(|e| format!("JSON parse error: {e}"))?;
+        let amount_u64 = parsed.amount.and_then(|v| match v {
+            serde_json::Value::Number(n) => n
+                .as_u64()
+                .or_else(|| n.as_f64().map(|f| f.max(0.0).round() as u64)),
+            serde_json::Value::String(s) => s.trim().trim_start_matches('$').parse::<u64>().ok(),
+            _ => None,
+        });
 
-    let thought = parsed
-        .thought
-        .or(parsed.reason)
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+        let action = map_action_keyword(&parsed.action, amount_u64, legal)?;
+        return Ok((action, thought));
+    }
 
-    let amount_u64 = parsed.amount.and_then(|v| match v {
-        serde_json::Value::Number(n) => n
-            .as_u64()
-            .or_else(|| n.as_f64().map(|f| f.max(0.0).round() as u64)),
-        serde_json::Value::String(s) => s.trim().trim_start_matches('$').parse::<u64>().ok(),
-        _ => None,
-    });
+    // Plain-text fallback: scan the cleaned response for an explicit poker action word.
+    if let Some(action) = parse_plain_text_action(&cleaned, legal) {
+        let brief: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        let thought: String = brief.chars().take(140).collect();
+        return Ok((action, thought));
+    }
 
-    let action_key = parsed.action.trim().to_ascii_lowercase();
+    Err("no JSON object or action found in model output".to_string())
+}
+
+fn map_action_keyword(
+    raw_action: &str,
+    amount_u64: Option<u64>,
+    legal: LegalActions,
+) -> Result<PlayerAction, String> {
+    let action_key = raw_action.trim().to_ascii_lowercase();
     let action = match action_key.as_str() {
         "fold" => {
             if legal.can_fold {
@@ -115,8 +132,36 @@ pub fn parse_llm_response(raw: &str, legal: LegalActions) -> Result<(PlayerActio
         }
         other => return Err(format!("unrecognized action '{other}'")),
     };
+    Ok(action)
+}
 
-    Ok((action, thought))
+fn parse_plain_text_action(text: &str, legal: LegalActions) -> Option<PlayerAction> {
+    let lower = text.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    // Scan from the end because reasoning text usually states the final decision last.
+    for (idx, &tok) in tokens.iter().enumerate().rev() {
+        let next_num = tokens
+            .get(idx + 1)
+            .and_then(|s| s.parse::<u64>().ok())
+            .or_else(|| tokens.get(idx + 2).and_then(|s| s.parse::<u64>().ok()));
+        let key = match tok {
+            "fold" | "folds" | "folding" => "fold",
+            "check" | "checks" | "checking" => "check",
+            "call" | "calls" | "calling" => "call",
+            "bet" | "bets" | "betting" => "bet",
+            "raise" | "raises" | "raising" => "raise",
+            "all-in" | "allin" | "shove" => "all-in",
+            _ => continue,
+        };
+        if let Ok(action) = map_action_keyword(key, next_num, legal) {
+            return Some(action);
+        }
+    }
+    None
 }
 
 /// Incrementally extracts the partial `"thought"` string from an in-progress streamed JSON buffer
@@ -239,5 +284,12 @@ mod tests {
             extract_streaming_thought(partial).as_deref(),
             Some("Hmm, facing a 3-bet with suited connectors...")
         );
+    }
+
+    #[test]
+    fn falls_back_to_plain_text_action_when_model_skips_json() {
+        let raw = "Good pot odds here, I should raise to 120.";
+        let (action, _) = parse_llm_response(raw, sample_legal()).expect("plain text");
+        assert_eq!(action, PlayerAction::Raise(120));
     }
 }
