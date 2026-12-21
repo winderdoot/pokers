@@ -1,3 +1,4 @@
+pub mod grand_shuffle;
 pub mod riffle_shuffle;
 
 use crate::AnimatedCardData;
@@ -44,7 +45,10 @@ pub trait CardAnimation {
 
 /// Returns the catalog of prepared animations available to the Animation Viewer.
 pub fn catalog() -> Vec<Box<dyn CardAnimation>> {
-    vec![Box::new(riffle_shuffle::RiffleShuffleAnimation::new())]
+    vec![
+        Box::new(riffle_shuffle::RiffleShuffleAnimation::new()),
+        Box::new(grand_shuffle::GrandShuffleAnimation::new()),
+    ]
 }
 
 /// Samples all cards of an animation at `elapsed_secs` into Slint `AnimatedCardData`.
