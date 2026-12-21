@@ -14,6 +14,7 @@ pub enum ModelTier {
     SmallFast = 1,
     Medium = 2,
     OtherFree = 3,
+    UltraCheap = 4,
 }
 
 impl ModelTier {
@@ -23,6 +24,7 @@ impl ModelTier {
             Self::SmallFast => "Small / Fast",
             Self::Medium => "Medium",
             Self::OtherFree => "Free",
+            Self::UltraCheap => "Budget (~$)",
         }
     }
 }
@@ -100,12 +102,16 @@ struct RawPricing {
     completion: Option<serde_json::Value>,
 }
 
-fn is_zero_price(val: Option<&serde_json::Value>) -> bool {
+fn parse_price(val: Option<&serde_json::Value>) -> Option<f64> {
     match val {
-        Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok() == Some(0.0),
-        Some(serde_json::Value::Number(n)) => n.as_f64() == Some(0.0),
-        _ => false,
+        Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok(),
+        Some(serde_json::Value::Number(n)) => n.as_f64(),
+        _ => None,
     }
+}
+
+fn is_zero_price(val: Option<&serde_json::Value>) -> bool {
+    parse_price(val) == Some(0.0)
 }
 
 /// Fetches the live list of `:free` models from OpenRouter's public `/api/v1/models` endpoint
@@ -143,6 +149,8 @@ pub fn parse_free_models_json(json_str: &str) -> Result<Vec<FreeModelEntry>, Str
         tier: ModelTier::AutoRouter,
     });
 
+    let mut cheap_candidates: Vec<(f64, FreeModelEntry)> = Vec::new();
+
     for m in parsed.data {
         let Some(id) = m.id else {
             continue;
@@ -150,33 +158,57 @@ pub fn parse_free_models_json(json_str: &str) -> Result<Vec<FreeModelEntry>, Str
         if id.is_empty() || id == OPENROUTER_FREE_ROUTER || id.starts_with('~') {
             continue;
         }
-        let is_free = id.ends_with(":free")
-            || m.pricing.as_ref().is_some_and(|p| {
-                is_zero_price(p.prompt.as_ref()) && is_zero_price(p.completion.as_ref())
-            });
-        if !is_free {
-            continue;
-        }
         let display_name = match m.name.as_deref().map(str::trim) {
             Some(name) if !name.is_empty() => name.to_string(),
             _ => id.clone(),
         };
-        let tier = classify_model_tier(&id, &display_name);
-        entries.push(FreeModelEntry {
-            id,
-            display_name,
-            tier,
-        });
+        let is_free = id.ends_with(":free")
+            || m.pricing.as_ref().is_some_and(|p| {
+                is_zero_price(p.prompt.as_ref()) && is_zero_price(p.completion.as_ref())
+            });
+        if is_free {
+            let tier = classify_model_tier(&id, &display_name);
+            entries.push(FreeModelEntry {
+                id,
+                display_name,
+                tier,
+            });
+        } else if !id.contains(":batch")
+            && !id.contains(":tee")
+            && let Some(prompt_price) = m.pricing.as_ref().and_then(|p| parse_price(p.prompt.as_ref()))
+            && prompt_price > 0.0
+            && prompt_price <= 0.00000010
+        {
+            // Ultra-cheap paid models (<= $0.10 per 1M input tokens) avoid shared free-pool 429s.
+            cheap_candidates.push((
+                prompt_price,
+                FreeModelEntry {
+                    id,
+                    display_name,
+                    tier: ModelTier::UltraCheap,
+                },
+            ));
+        }
     }
 
-    // Keep auto-router first, then sort by tier (SmallFast -> Medium -> OtherFree), then name.
+    // Keep auto-router first, then sort free models by tier (SmallFast -> Medium -> OtherFree).
     entries[1..].sort_by(|a, b| {
         a.tier
             .cmp(&b.tier)
             .then_with(|| a.display_name.cmp(&b.display_name))
     });
-    // Cap to a clean UI-friendly size while keeping all small/medium hits near the top.
-    entries.truncate(24);
+    entries.truncate(18);
+
+    // Append up to 8 cheapest paid models below the free models for zero-congestion play.
+    cheap_candidates.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.1.display_name.cmp(&b.1.display_name))
+    });
+    for (_, entry) in cheap_candidates.into_iter().take(8) {
+        entries.push(entry);
+    }
+
     Ok(entries)
 }
 

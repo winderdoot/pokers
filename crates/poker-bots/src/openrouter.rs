@@ -98,8 +98,10 @@ where
     };
 
     let (system_prompt, user_prompt) = build_poker_prompt(view, req.persona);
-    let payload = json!({
-        "model": model,
+    // When a specific `:free` model is chosen, include `openrouter/free` as an automatic
+    // failover in OpenRouter's `models` array so upstream free-pool 429s seamlessly route
+    // to another available free model in the same request.
+    let mut payload = json!({
         "stream": true,
         "max_tokens": 800,
         "temperature": req.persona.temperature(),
@@ -109,6 +111,11 @@ where
             { "role": "user", "content": user_prompt }
         ]
     });
+    if model.ends_with(":free") && model != OPENROUTER_FREE_ROUTER {
+        payload["models"] = json!([model, OPENROUTER_FREE_ROUTER]);
+    } else {
+        payload["model"] = json!(model);
+    }
 
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(req.timeout))
@@ -131,10 +138,19 @@ where
 
     let status_code = response.status().as_u16();
     if status_code == 429 {
+        let err_text = response
+            .into_body()
+            .read_to_string()
+            .unwrap_or_default();
+        let msg = serde_json::from_str::<serde_json::Value>(&err_text)
+            .ok()
+            .and_then(|v| v.get("error")?.get("message")?.as_str().map(str::to_string))
+            .unwrap_or_else(|| "rate limited upstream".to_string());
+        let brief: String = msg.chars().take(100).collect();
         return fallback_decision(
             view,
             rng,
-            "OpenRouter rate limit (HTTP 429) — using local fallback".to_string(),
+            format!("OpenRouter 429 ({brief}) — local fallback"),
         );
     }
     if status_code >= 400 {
