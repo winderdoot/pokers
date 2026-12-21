@@ -204,6 +204,124 @@ pub struct EvaluatedHand {
     pub best_five: [Card; 5],
 }
 
+/// Separation of an evaluated hand into its core made-hand cards and its
+/// meaningful kicker tiebreaker cards (ordered highest rank first).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandHighlightBreakdown {
+    /// Cards that directly form the hand category (e.g. the 2 cards of a Pair,
+    /// the 4 cards of Two Pair, or all 5 cards of a Straight/Flush/Full House).
+    pub primary: Vec<Card>,
+    /// Relevant tiebreaker / kicker cards ordered from highest rank to lowest.
+    pub kickers: Vec<Card>,
+}
+
+impl EvaluatedHand {
+    /// Splits `best_five` into the core made-hand cards (`primary`) and the
+    /// remaining kicker cards sorted descending by rank (`kickers`).
+    pub fn primary_and_kickers(&self) -> HandHighlightBreakdown {
+        let ranks = self.rank.kickers();
+        let mut primary = Vec::with_capacity(5);
+        let mut kickers = Vec::with_capacity(4);
+
+        match self.rank.category() {
+            HandCategory::Straight
+            | HandCategory::Flush
+            | HandCategory::FullHouse
+            | HandCategory::StraightFlush => {
+                primary.extend_from_slice(&self.best_five);
+            }
+            HandCategory::HighCard => {
+                let top_rank = ranks[0];
+                let mut picked_primary = false;
+                for &card in &self.best_five {
+                    if !picked_primary && card.rank.value() == top_rank {
+                        primary.push(card);
+                        picked_primary = true;
+                    } else {
+                        kickers.push(card);
+                    }
+                }
+            }
+            HandCategory::OnePair | HandCategory::ThreeOfAKind | HandCategory::FourOfAKind => {
+                let core_rank = ranks[0];
+                for &card in &self.best_five {
+                    if card.rank.value() == core_rank {
+                        primary.push(card);
+                    } else {
+                        kickers.push(card);
+                    }
+                }
+            }
+            HandCategory::TwoPair => {
+                let high_pair = ranks[0];
+                let low_pair = ranks[1];
+                for &card in &self.best_five {
+                    let v = card.rank.value();
+                    if v == high_pair || v == low_pair {
+                        primary.push(card);
+                    } else {
+                        kickers.push(card);
+                    }
+                }
+            }
+        }
+
+        primary.sort_by_key(|c| std::cmp::Reverse(c.rank));
+        kickers.sort_by_key(|c| std::cmp::Reverse(c.rank));
+        HandHighlightBreakdown { primary, kickers }
+    }
+
+    /// Returns only the cards that actually matter for displaying this hand:
+    /// the core made hand (`primary`) plus the meaningful kicker(s) (`kickers`).
+    ///
+    /// - When no opponent ties on the core hand (e.g. a Pair alone wins), returns
+    ///   `primary` plus the single best high-card kicker (if any kickers exist).
+    /// - When comparing against an opponent with the same category and core rank(s),
+    ///   includes kickers up through the deciding tiebreaker (or all kickers on an exact tie).
+    pub fn relevant_cards(&self, opponents: &[EvaluatedHand]) -> HandHighlightBreakdown {
+        let mut full = self.primary_and_kickers();
+        if full.kickers.is_empty() {
+            return full;
+        }
+
+        // Always show at least the single best high-card kicker when kickers exist.
+        let mut needed_kickers = 1usize;
+        let my_cat = self.rank.category();
+        let my_ranks = self.rank.kickers();
+        let primary_rank_slots = match my_cat {
+            HandCategory::TwoPair => 2,
+            HandCategory::HighCard
+            | HandCategory::OnePair
+            | HandCategory::ThreeOfAKind
+            | HandCategory::FourOfAKind => 1,
+            _ => 0,
+        };
+
+        for opp in opponents {
+            if opp.rank.category() != my_cat {
+                continue;
+            }
+            let opp_ranks = opp.rank.kickers();
+            if my_ranks[..primary_rank_slots] != opp_ranks[..primary_rank_slots] {
+                continue;
+            }
+            // Same category and same primary rank(s): find the deciding kicker index.
+            let mut deciding = full.kickers.len();
+            for k_idx in 0..full.kickers.len() {
+                let slot = primary_rank_slots + k_idx;
+                if my_ranks[slot] != opp_ranks[slot] {
+                    deciding = k_idx + 1;
+                    break;
+                }
+            }
+            needed_kickers = needed_kickers.max(deciding);
+        }
+
+        full.kickers.truncate(needed_kickers.min(full.kickers.len()));
+        full
+    }
+}
+
 /// Evaluates the strongest 5-card hand from any slice of 5 or more cards,
 /// returning both its [`HandRank`] and the exact five cards used.
 ///
@@ -366,5 +484,46 @@ mod tests {
         for card in expected_five {
             assert!(eval.best_five.contains(&card), "missing {card} in best_five");
         }
+    }
+
+    #[test]
+    fn relevant_cards_separates_primary_hand_from_kickers() {
+        // Pair of Kings with A-9-4 kickers beating Pair of Jacks -> pair + best kicker (A) only.
+        let kings = evaluate_best_5_with_cards(&parse_vec("Ks Kd Ac 9h 4s")).unwrap();
+        let jacks = evaluate_best_5_with_cards(&parse_vec("Js Jd Qh 8c 3d")).unwrap();
+        let solo = kings.relevant_cards(&[jacks]);
+        assert_eq!(solo.primary.len(), 2);
+        assert!(solo.primary.iter().all(|c| c.rank.value() == 13));
+        assert_eq!(solo.kickers.len(), 1);
+        assert_eq!(solo.kickers[0].rank.value(), 14);
+
+        // Pair of Kings vs Pair of Kings where the 2nd kicker (9 vs 8) decides -> includes A and 9.
+        let kings_lower_kicker = evaluate_best_5_with_cards(&parse_vec("Kh Kc Ad 8s 4c")).unwrap();
+        let tied_pair = kings.relevant_cards(&[kings_lower_kicker]);
+        assert_eq!(tied_pair.primary.len(), 2);
+        assert_eq!(tied_pair.kickers.len(), 2);
+        assert_eq!(tied_pair.kickers[0].rank.value(), 14);
+        assert_eq!(tied_pair.kickers[1].rank.value(), 9);
+
+        // Full House / Straight / Flush use all 5 cards as primary with no kickers.
+        let full_house = evaluate_best_5_with_cards(&parse_vec("Th Td Ts 6c 6d")).unwrap();
+        let fh_rel = full_house.relevant_cards(&[]);
+        assert_eq!(fh_rel.primary.len(), 5);
+        assert!(fh_rel.kickers.is_empty());
+
+        // Two Pair has 4 primary cards and 1 kicker.
+        let two_pair = evaluate_best_5_with_cards(&parse_vec("Ks Kd 4c 4h As")).unwrap();
+        let tp_rel = two_pair.relevant_cards(&[]);
+        assert_eq!(tp_rel.primary.len(), 4);
+        assert_eq!(tp_rel.kickers.len(), 1);
+        assert_eq!(tp_rel.kickers[0].rank.value(), 14);
+
+        // High Card has 1 primary (top card) + 1 best kicker when uncontested.
+        let high_card = evaluate_best_5_with_cards(&parse_vec("Ah Kd 9s 5c 2h")).unwrap();
+        let hc_rel = high_card.relevant_cards(&[]);
+        assert_eq!(hc_rel.primary.len(), 1);
+        assert_eq!(hc_rel.primary[0].rank.value(), 14);
+        assert_eq!(hc_rel.kickers.len(), 1);
+        assert_eq!(hc_rel.kickers[0].rank.value(), 13);
     }
 }

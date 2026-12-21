@@ -165,9 +165,59 @@ where
 
 #[cfg(test)]
 mod tests {
+    use rand::{Rng, RngCore};
+
     use super::*;
-    use crate::bot::{CallingStationBot, RandomBot, TightAggressiveBot};
     use crate::rules::{BlindLevel, BlindSchedule, ForcedBets, TexasHoldem};
+    use crate::state::{PlayerAction, PlayerView};
+
+    struct TestCallBot(&'static str);
+    impl Bot for TestCallBot {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn decide(&mut self, view: &PlayerView, _rng: &mut dyn RngCore) -> PlayerAction {
+            let Some(legal) = view.legal_actions else {
+                return PlayerAction::Check;
+            };
+            if legal.can_check {
+                PlayerAction::Check
+            } else if legal.call_amount.is_some() {
+                PlayerAction::Call
+            } else {
+                PlayerAction::Fold
+            }
+        }
+    }
+
+    struct TestRandomBot(&'static str);
+    impl Bot for TestRandomBot {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn decide(&mut self, view: &PlayerView, rng: &mut dyn RngCore) -> PlayerAction {
+            let Some(legal) = view.legal_actions else {
+                return PlayerAction::Check;
+            };
+            let mut choices = Vec::with_capacity(5);
+            if legal.can_fold {
+                choices.push(PlayerAction::Fold);
+            }
+            if legal.can_check {
+                choices.push(PlayerAction::Check);
+            }
+            if legal.call_amount.is_some() {
+                choices.push(PlayerAction::Call);
+            }
+            if let Some(r) = legal.bet_range {
+                choices.push(PlayerAction::Bet(rng.random_range(r.min..=r.max)));
+            }
+            if let Some(r) = legal.raise_range {
+                choices.push(PlayerAction::Raise(rng.random_range(r.min..=r.max)));
+            }
+            choices[rng.random_range(0..choices.len())]
+        }
+    }
 
     fn turbo_schedule() -> BlindSchedule {
         BlindSchedule::new(vec![
@@ -208,12 +258,12 @@ mod tests {
 
     fn six_max_bots() -> Vec<Box<dyn Bot>> {
         vec![
-            Box::new(TightAggressiveBot::new("TAG-1")),
-            Box::new(TightAggressiveBot::new("TAG-2")),
-            Box::new(CallingStationBot::new("Caller-1")),
-            Box::new(CallingStationBot::new("Caller-2")),
-            Box::new(RandomBot::new("Random-1")),
-            Box::new(RandomBot::new("Random-2")),
+            Box::new(TestRandomBot("Rand-1")),
+            Box::new(TestRandomBot("Rand-2")),
+            Box::new(TestCallBot("Caller-1")),
+            Box::new(TestCallBot("Caller-2")),
+            Box::new(TestRandomBot("Rand-3")),
+            Box::new(TestRandomBot("Rand-4")),
         ]
     }
 

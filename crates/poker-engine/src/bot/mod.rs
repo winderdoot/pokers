@@ -1,16 +1,12 @@
-//! Synchronous, deterministic bot interface and built-in baseline bots.
+//! Synchronous, deterministic bot interface.
 //!
-//! Bots in `poker-engine` are intentionally lightweight and synchronous with no
-//! network or async dependencies. Async/LLM bots live outside `poker-engine` and
-//! interact with [`Table`](crate::Table) through the same [`PlayerView`] -> [`PlayerAction`] boundary.
-
-pub mod basic;
+//! Concrete bot implementations (both pure-Rust heuristic archetypes and LLM/HTTP
+//! bots) live in the dedicated `crates/poker-bots` workspace crate so `poker-engine`
+//! stays minimal and I/O-free.
 
 use rand::RngCore;
 
 use crate::state::{PlayerAction, PlayerView};
-
-pub use basic::{CallingStationBot, RandomBot, TightAggressiveBot};
 
 /// A synchronous poker bot that chooses a [`PlayerAction`] from a sanitized [`PlayerView`].
 pub trait Bot: Send {
