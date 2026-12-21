@@ -2,9 +2,13 @@
 
 pub mod cards;
 pub mod eval;
+pub mod rules;
+pub mod state;
 
 pub use cards::{Card, Deck, ParseCardError, Rank, Suit};
 pub use eval::{HandCategory, HandRank, evaluate_5, evaluate_best_5};
+pub use rules::{BettingLimit, BlindLevel, BlindSchedule, ForcedBets, Street, TexasHoldem, Variant};
+pub use state::{Pot, PotPayout, SeatContribution, SeatId, build_pots, resolve_pots};
 
 /// Crate identifier helper.
 pub fn engine_name() -> &'static str {
