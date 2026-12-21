@@ -300,7 +300,7 @@ impl DealIntroSequencer {
                         x_norm,
                         y_norm,
                         rotation_deg,
-                        scale: lerp(1.0, 0.62, eased),
+                        scale: 1.0,
                         opacity: 1.0,
                     });
                 }
@@ -329,7 +329,7 @@ impl DealIntroSequencer {
                         x_norm: lerp(lx, end_x, eased),
                         y_norm: lerp(ly, end_y, eased) - arch(stage_t) * 0.08,
                         rotation_deg: fan_deg,
-                        scale: lerp(0.62, end_scale, eased),
+                        scale: lerp(1.0, end_scale, eased),
                         opacity: fade_out,
                     });
                 }
