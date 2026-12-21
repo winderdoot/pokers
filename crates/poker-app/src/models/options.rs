@@ -1,9 +1,13 @@
+use std::time::Duration;
+
+use rand::Rng;
+
 /// Controls how showdown and pot distribution steps advance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PayoutPacing {
     /// Prompts once before reveals and once before pots, playing each stage at 2.5s.
-    #[default]
     AutoSlow,
+    #[default]
     /// Pauses and prompts for a click before every reveal, spotlight, and pot.
     StepByStep,
 }
@@ -58,15 +62,58 @@ impl ShuffleStyle {
     }
 }
 
+/// Randomized thinking delay range (in milliseconds) for bots in the desktop UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BotThinkDelay {
+    pub min_ms: u64,
+    pub max_ms: u64,
+}
+
+impl BotThinkDelay {
+    /// Default UI thinking window: 650 ms – 2000 ms (never exceeds 2 seconds).
+    pub const DEFAULT: Self = Self::new(650, 2_000);
+
+    pub const fn new(min_ms: u64, max_ms: u64) -> Self {
+        if min_ms <= max_ms {
+            Self { min_ms, max_ms }
+        } else {
+            Self {
+                min_ms: max_ms,
+                max_ms: min_ms,
+            }
+        }
+    }
+
+    /// Samples a random delay within `[min_ms, max_ms]` using `rng`.
+    pub fn sample_duration<R: Rng + ?Sized>(&self, rng: &mut R) -> Duration {
+        let ms = if self.min_ms >= self.max_ms {
+            self.min_ms
+        } else {
+            rng.random_range(self.min_ms..=self.max_ms)
+        };
+        Duration::from_millis(ms)
+    }
+}
+
+impl Default for BotThinkDelay {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// Shared user preferences editable from both the Launcher and Active Table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GameOptions {
     pub payout_pacing: PayoutPacing,
     pub shuffle_style: ShuffleStyle,
+    pub bot_think_delay: BotThinkDelay,
 }
 
 #[cfg(test)]
 mod tests {
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+
     use super::*;
 
     #[test]
@@ -80,5 +127,29 @@ mod tests {
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Grand.as_i32()), ShuffleStyle::Grand);
         assert_eq!(ShuffleStyle::from_i32(ShuffleStyle::Off.as_i32()), ShuffleStyle::Off);
         assert_eq!(ShuffleStyle::from_i32(42), ShuffleStyle::Riffle);
+    }
+
+    #[test]
+    fn bot_think_delay_samples_within_bounds_and_normalizes_inverted_ranges() {
+        let mut rng = StdRng::seed_from_u64(42);
+        let default_delay = BotThinkDelay::default();
+        let mut seen_distinct = false;
+        let first = default_delay.sample_duration(&mut rng);
+        for _ in 0..50 {
+            let d = default_delay.sample_duration(&mut rng);
+            assert!(d >= Duration::from_millis(default_delay.min_ms));
+            assert!(d <= Duration::from_millis(default_delay.max_ms));
+            if d != first {
+                seen_distinct = true;
+            }
+        }
+        assert!(seen_distinct, "bot delay should vary randomly across turns");
+
+        let fixed = BotThinkDelay::new(500, 500);
+        assert_eq!(fixed.sample_duration(&mut rng), Duration::from_millis(500));
+
+        let inverted = BotThinkDelay::new(1_500, 800);
+        assert_eq!(inverted.min_ms, 800);
+        assert_eq!(inverted.max_ms, 1_500);
     }
 }

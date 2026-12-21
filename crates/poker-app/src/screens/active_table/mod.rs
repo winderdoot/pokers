@@ -33,7 +33,6 @@ use crate::{
     TableMarkerData,
 };
 
-const BOT_STEP_DELAY_MS: u64 = 400;
 const RESOLUTION_FRAME_INTERVAL_MS: u64 = 16;
 const MAX_HAND_LOG_ENTRIES: usize = 200;
 
@@ -300,6 +299,14 @@ impl ActiveTableState {
     pub fn apply_pacing_change(&mut self, pacing: PayoutPacing, roster: &mut SeatRoster) {
         self.resolution.set_pacing(pacing);
         self.sync_roster(roster);
+    }
+
+    /// Samples the randomized UI thinking delay for the next bot decision.
+    pub fn sample_bot_delay(&mut self) -> Duration {
+        self.options
+            .borrow()
+            .bot_think_delay
+            .sample_duration(&mut self.rng)
     }
 
     /// Returns `true` if the currently acting seat is controlled by a bot (and deal intro finished).
@@ -1106,9 +1113,10 @@ fn schedule_bot_timer_if_needed(
     let roster = roster.clone();
     let state = state.clone();
 
+    let delay = state.borrow_mut().sample_bot_delay();
     bot_timer.start(
         TimerMode::SingleShot,
-        Duration::from_millis(BOT_STEP_DELAY_MS),
+        delay,
         move || {
             let stepped = {
                 let mut roster_mut = roster.borrow_mut();
@@ -1560,7 +1568,8 @@ mod tests {
         assert_eq!(winner_outcome.status_label, "Won +$10");
         assert_eq!(winner_outcome.delta_pill, "+$10");
 
-        // Advance past the pot award animation.
+        // Advance past the click prompt (if StepByStep) and the pot award animation.
+        state.advance_resolution_on_click(&mut roster);
         state.tick_animations(5.0, &mut roster);
         assert!(roster.seats()[1].is_winner);
         assert_eq!(roster.seats()[1].status, "Won +$10");
