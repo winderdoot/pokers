@@ -103,6 +103,8 @@ impl ClipSpec {
     }
 
     /// Extract `[start_ms..end_ms]` from a multi-sound file once at app launch.
+    /// Kept available for runtime slicing when authoring or iterating on new sound packs.
+    #[allow(dead_code)]
     pub const fn slice(path: &'static str, start_ms: u32, end_ms: u32) -> Self {
         Self {
             path,
@@ -209,32 +211,26 @@ const CHIP_STACKS: &[ClipSpec] = &[
     ClipSpec::file("kenney_casino-audio/Audio/chips-stack-6.ogg"),
 ];
 
-const KNOCK_PATH: &str = "knocks/679772__ominouswhoosh__knocking-on-wood.wav";
-const JAZZ_PATH: &str = "jazz/770969__nicpressley__jazz-chords-gm-approximately.wav";
-const SHOWDOWN_GUITAR_PATH: &str = "jazz/865597__malusmonsta__jazzy_guitar_dm_85bpm.wav";
-const CLICKS_PATH: &str = "clicks/538236__designdean__minimal-ui-pack-pops-clicks-ticks.wav";
-const RIFFLE_PATH: &str = "cards/678815__atahankahraman__cards.wav";
-
-/// First 3 repetitions of the 4.5 s jazzy Dm guitar phrase (6.0 s loop period: 0s, 6s, 12s).
+/// Pre-sliced 4.55 s jazzy Dm guitar phrases (extracted from Freesound #865597).
 const SHOWDOWN_GUITAR: &[ClipSpec] = &[
-    ClipSpec::slice(SHOWDOWN_GUITAR_PATH, 0, 4550).with_fades(6, 260),
-    ClipSpec::slice(SHOWDOWN_GUITAR_PATH, 5990, 10550).with_fades(6, 260),
-    ClipSpec::slice(SHOWDOWN_GUITAR_PATH, 11990, 16550).with_fades(6, 260),
+    ClipSpec::file("prepared/showdown_guitar_1.wav").with_fades(6, 260),
+    ClipSpec::file("prepared/showdown_guitar_2.wav").with_fades(6, 260),
+    ClipSpec::file("prepared/showdown_guitar_3.wav").with_fades(6, 260),
 ];
 
-/// ~560 ms riffle bursts sliced once at launch to match the riffle interleave phases.
+/// Pre-sliced ~560 ms riffle bursts matching the riffle interleave phases (Freesound #678815).
 const RIFFLE_BURSTS: &[ClipSpec] = &[
-    ClipSpec::slice(RIFFLE_PATH, 0, 560).with_fades(8, 65),
-    ClipSpec::slice(RIFFLE_PATH, 1200, 1760).with_fades(8, 65),
-    ClipSpec::slice(RIFFLE_PATH, 1700, 2260).with_fades(8, 65),
-    ClipSpec::slice(RIFFLE_PATH, 2480, 3040).with_fades(8, 65),
+    ClipSpec::file("prepared/riffle_burst_1.wav").with_fades(8, 65),
+    ClipSpec::file("prepared/riffle_burst_2.wav").with_fades(8, 65),
+    ClipSpec::file("prepared/riffle_burst_3.wav").with_fades(8, 65),
+    ClipSpec::file("prepared/riffle_burst_4.wav").with_fades(8, 65),
 ];
 
-/// 3rd, 4th, and 5th click attacks trimmed tightly to their exact transient snaps (0.63+ peak).
+/// Pre-sliced crisp UI click transients (Freesound #538236).
 const UI_CLICKS: &[ClipSpec] = &[
-    ClipSpec::slice(CLICKS_PATH, 3658, 3880).with_fades(1, 20),
-    ClipSpec::slice(CLICKS_PATH, 5288, 5520).with_fades(1, 20),
-    ClipSpec::slice(CLICKS_PATH, 6908, 7140).with_fades(1, 20),
+    ClipSpec::file("prepared/ui_click_1.wav").with_fades(1, 20),
+    ClipSpec::file("prepared/ui_click_2.wav").with_fades(1, 20),
+    ClipSpec::file("prepared/ui_click_3.wav").with_fades(1, 20),
 ];
 
 const CHIME_REVEAL_LOW: &[ClipSpec] = &[
@@ -242,27 +238,25 @@ const CHIME_REVEAL_LOW: &[ClipSpec] = &[
 ];
 
 const CHIME_REVEAL_HIGH: &[ClipSpec] = &[
-    ClipSpec::slice("chimes/398496__anthousai__wind-chimes-single-04.wav", 0, 2400)
-        .with_fades(6, 220),
-    ClipSpec::slice("chimes/753819__harrisonlace__pleasant_ui_trill.wav", 0, 2200)
-        .with_fades(6, 200),
+    ClipSpec::file("prepared/chime_high_1.wav").with_fades(6, 220),
+    ClipSpec::file("prepared/chime_high_2.wav").with_fades(6, 200),
 ];
 
-/// Double-knock slices from `knocking-on-wood.wav` (3 natural poker-table check taps).
+/// Pre-sliced double-knock poker-table check taps (Freesound #679772).
 const WOOD_KNOCKS: &[ClipSpec] = &[
-    ClipSpec::slice(KNOCK_PATH, 3150, 3560).with_fades(4, 30),
-    ClipSpec::slice(KNOCK_PATH, 4690, 5080).with_fades(4, 30),
-    ClipSpec::slice(KNOCK_PATH, 6170, 6560).with_fades(4, 30),
+    ClipSpec::file("prepared/wood_knock_1.wav").with_fades(4, 30),
+    ClipSpec::file("prepared/wood_knock_2.wav").with_fades(4, 30),
+    ClipSpec::file("prepared/wood_knock_3.wav").with_fades(4, 30),
 ];
 
-/// Full-sustain jazz chord stingers (~3.8–4.15 s) sliced right up to the next chord once at launch.
+/// Pre-sliced full-sustain jazz chord stingers (Freesound #770969).
 const JAZZ_CHORDS: &[ClipSpec] = &[
-    ClipSpec::slice(JAZZ_PATH, 4840, 8680).with_fades(8, 350),
-    ClipSpec::slice(JAZZ_PATH, 8700, 12780).with_fades(8, 350),
-    ClipSpec::slice(JAZZ_PATH, 41120, 45280).with_fades(8, 350),
-    ClipSpec::slice(JAZZ_PATH, 45320, 49340).with_fades(8, 350),
-    ClipSpec::slice(JAZZ_PATH, 49380, 53340).with_fades(8, 350),
-    ClipSpec::slice(JAZZ_PATH, 53380, 57460).with_fades(8, 350),
+    ClipSpec::file("prepared/jazz_chord_1.wav").with_fades(8, 350),
+    ClipSpec::file("prepared/jazz_chord_2.wav").with_fades(8, 350),
+    ClipSpec::file("prepared/jazz_chord_3.wav").with_fades(8, 350),
+    ClipSpec::file("prepared/jazz_chord_4.wav").with_fades(8, 350),
+    ClipSpec::file("prepared/jazz_chord_5.wav").with_fades(8, 350),
+    ClipSpec::file("prepared/jazz_chord_6.wav").with_fades(8, 350),
 ];
 
 /// Central mapping from every `SoundCue` to its audio variants, mix gain, jitter, and blending.

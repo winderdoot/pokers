@@ -19,6 +19,6 @@ Thumbs.db
 
 .agents
 
-crates/poker-app/assets/
+crates/poker-app/old_assets/
 
 .env

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <radialGradient id="felt" cx="50%" cy="42%" r="62%">
+      <stop offset="0%" stop-color="#196d3c"/>
+      <stop offset="65%" stop-color="#0f4727"/>
+      <stop offset="100%" stop-color="#072816"/>
+    </radialGradient>
+    <linearGradient id="cardFace" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f1f5f9"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Emerald felt rounded-square badge with brass trim -->
+  <rect x="10" y="10" width="236" height="236" rx="52" fill="url(#felt)" stroke="#c9a45c" stroke-width="6"/>
+  <rect x="20" y="20" width="216" height="216" rx="43" fill="none" stroke="#c9a45c" stroke-opacity="0.32" stroke-width="2"/>
+
+  <!-- Left fanned card: Ace of Spades (-14 deg) -->
+  <g transform="translate(96, 136) rotate(-14)">
+    <!-- Drop shadow -->
+    <rect x="-52" y="-72" width="108" height="150" rx="13" fill="#000000" fill-opacity="0.34"/>
+    <!-- Card body -->
+    <rect x="-56" y="-76" width="108" height="150" rx="13" fill="url(#cardFace)" stroke="#cbd5e1" stroke-width="2.5"/>
+    <!-- Top-left bold 'A' path -->
+    <path d="M-40,-40 L-33,-62 L-27,-62 L-20,-40 L-25.5,-40 L-27,-45.5 L-33,-45.5 L-34.5,-40 Z M-31.8,-50 L-28.2,-50 L-30,-56.5 Z" fill="#18181b"/>
+    <!-- Small corner spade -->
+    <path d="M-30,-35 C-30,-35 -37,-28 -37,-24 C-37,-21.2 -34.8,-19.5 -32.6,-19.5 C-31.3,-19.5 -30.5,-20.1 -30,-20.9 C-29.5,-20.1 -28.7,-19.5 -27.4,-19.5 C-25.2,-19.5 -23,-21.2 -23,-24 C-23,-28 -30,-35 -30,-35 Z M-31.2,-20.5 L-33,-16 L-27,-16 L-28.8,-20.5 Z" fill="#18181b"/>
+    <!-- Center large Ace of Spades pip -->
+    <path d="M-2,-24 C-2,-24 -26,-2 -26,12 C-26,21.5 -19,27 -11.5,27 C-7,27 -3.8,24.8 -2,21.8 C-0.2,24.8 3,27 7.5,27 C15,27 22,21.5 22,12 C22,-2 -2,-24 -2,-24 Z M-5.5,22 L-11,38 L7,38 L1.5,22 Z" fill="#18181b"/>
+  </g>
+
+  <!-- Right fanned card: Ace of Hearts (+12 deg, overlapping on top) -->
+  <g transform="translate(154, 134) rotate(12)">
+    <!-- Drop shadow over Ace of Spades -->
+    <rect x="-58" y="-70" width="108" height="150" rx="13" fill="#000000" fill-opacity="0.36"/>
+    <!-- Card body -->
+    <rect x="-54" y="-75" width="108" height="150" rx="13" fill="url(#cardFace)" stroke="#cbd5e1" stroke-width="2.5"/>
+    <!-- Top-left bold 'A' path -->
+    <path d="M-38,-39 L-31,-61 L-25,-61 L-18,-39 L-23.5,-39 L-25,-44.5 L-31,-44.5 L-32.5,-39 Z M-29.8,-49 L-26.2,-49 L-28,-55.5 Z" fill="#dc2626"/>
+    <!-- Small corner heart -->
+    <path d="M-28,-20 C-28,-20 -35.5,-25.5 -35.5,-30 C-35.5,-32.8 -33.3,-34.8 -30.9,-34.8 C-29.4,-34.8 -28.4,-33.9 -28,-32.8 C-27.6,-33.9 -26.6,-34.8 -25.1,-34.8 C-22.7,-34.8 -20.5,-32.8 -20.5,-30 C-20.5,-25.5 -28,-20 -28,-20 Z" fill="#dc2626"/>
+    <!-- Center large Ace of Hearts pip -->
+    <path d="M0,34 C0,34 -26,15 -26,-1 C-26,-11 -18.5,-18 -10,-18 C-4.8,-18 -1.5,-14.8 0,-11.2 C1.5,-14.8 4.8,-18 10,-18 C18.5,-18 26,-11 26,-1 C26,15 0,34 0,34 Z" fill="#dc2626"/>
+  </g>
+</svg>
