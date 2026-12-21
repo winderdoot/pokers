@@ -5,7 +5,7 @@ pub mod holdem;
 use std::fmt;
 
 use crate::cards::{Card, Deck};
-use crate::eval::HandRank;
+use crate::eval::{EvaluatedHand, HandRank};
 
 pub use holdem::TexasHoldem;
 
@@ -157,7 +157,13 @@ pub trait Variant: Send + Sync {
     /// Evaluates a player's best legal hand from their `hole` cards and the shared `board`.
     ///
     /// Returns `None` if the provided cards do not form a valid hand for this variant.
-    fn evaluate_hand(&self, hole: &[Card], board: &[Card]) -> Option<HandRank>;
+    fn evaluate_hand(&self, hole: &[Card], board: &[Card]) -> Option<HandRank> {
+        self.evaluate_best_hand(hole, board).map(|e| e.rank)
+    }
+
+    /// Evaluates a player's best legal 5-card hand, returning both the [`HandRank`]
+    /// and the exact five cards that formed it.
+    fn evaluate_best_hand(&self, hole: &[Card], board: &[Card]) -> Option<EvaluatedHand>;
 }
 
 #[cfg(test)]

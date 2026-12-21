@@ -1,7 +1,7 @@
 //! Texas Hold'em variant rules.
 
 use crate::cards::{Card, Deck};
-use crate::eval::{HandRank, evaluate_best_5};
+use crate::eval::{EvaluatedHand, evaluate_best_5_with_cards};
 use crate::rules::{BettingLimit, Street, Variant};
 
 /// Standard Texas Hold'em (52-card deck, 2 hole cards, 5 community cards).
@@ -56,14 +56,14 @@ impl Variant for TexasHoldem {
         self.betting_limit
     }
 
-    fn evaluate_hand(&self, hole: &[Card], board: &[Card]) -> Option<HandRank> {
+    fn evaluate_best_hand(&self, hole: &[Card], board: &[Card]) -> Option<EvaluatedHand> {
         if hole.len() != self.hole_card_count() || hole.len() + board.len() < 5 {
             return None;
         }
         let mut combined = Vec::with_capacity(hole.len() + board.len());
         combined.extend_from_slice(hole);
         combined.extend_from_slice(board);
-        evaluate_best_5(&combined)
+        evaluate_best_5_with_cards(&combined)
     }
 }
 

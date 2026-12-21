@@ -197,32 +197,50 @@ pub fn evaluate_5(cards: [Card; 5]) -> HandRank {
     }
 }
 
-/// Evaluates the strongest 5-card hand from any slice of 5 or more cards.
+/// Evaluated 5-card hand rank paired with the exact five cards that formed it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EvaluatedHand {
+    pub rank: HandRank,
+    pub best_five: [Card; 5],
+}
+
+/// Evaluates the strongest 5-card hand from any slice of 5 or more cards,
+/// returning both its [`HandRank`] and the exact five cards used.
 ///
 /// Returns `None` if fewer than 5 cards are provided.
-pub fn evaluate_best_5(cards: &[Card]) -> Option<HandRank> {
+pub fn evaluate_best_5_with_cards(cards: &[Card]) -> Option<EvaluatedHand> {
     let n = cards.len();
     if n < 5 {
         return None;
     }
 
-    let mut best: Option<HandRank> = None;
+    let mut best: Option<EvaluatedHand> = None;
     for a in 0..(n - 4) {
         for b in (a + 1)..(n - 3) {
             for c in (b + 1)..(n - 2) {
                 for d in (c + 1)..(n - 1) {
                     for e in (d + 1)..n {
-                        let rank = evaluate_5([cards[a], cards[b], cards[c], cards[d], cards[e]]);
-                        best = Some(match best {
-                            Some(prev) => prev.max(rank),
-                            None => rank,
-                        });
+                        let combo = [cards[a], cards[b], cards[c], cards[d], cards[e]];
+                        let rank = evaluate_5(combo);
+                        if best.is_none_or(|prev| rank > prev.rank) {
+                            best = Some(EvaluatedHand {
+                                rank,
+                                best_five: combo,
+                            });
+                        }
                     }
                 }
             }
         }
     }
     best
+}
+
+/// Evaluates the strongest 5-card hand from any slice of 5 or more cards.
+///
+/// Returns `None` if fewer than 5 cards are provided.
+pub fn evaluate_best_5(cards: &[Card]) -> Option<HandRank> {
+    evaluate_best_5_with_cards(cards).map(|e| e.rank)
 }
 
 #[cfg(test)]
@@ -341,8 +359,12 @@ mod tests {
 
         // Board plays a Broadway straight; hole cards don't improve it.
         let board_straight = parse_vec("2c 3d Ah Kd Qs Jc Th");
-        let rank = evaluate_best_5(&board_straight).expect("7 cards");
-        assert_eq!(rank.category(), HandCategory::Straight);
-        assert_eq!(rank.kickers()[0], 14);
+        let eval = evaluate_best_5_with_cards(&board_straight).expect("7 cards");
+        assert_eq!(eval.rank.category(), HandCategory::Straight);
+        assert_eq!(eval.rank.kickers()[0], 14);
+        let expected_five = parse_5("Ah Kd Qs Jc Th");
+        for card in expected_five {
+            assert!(eval.best_five.contains(&card), "missing {card} in best_five");
+        }
     }
 }

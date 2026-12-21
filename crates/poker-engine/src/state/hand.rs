@@ -530,15 +530,16 @@ impl HandState {
         if showdown {
             for idx in self.clockwise_indices_from_left_of_button() {
                 if !self.seats[idx].folded {
-                    let rank = variant
-                        .evaluate_hand(&self.seats[idx].hole_cards, &self.board)
+                    let evaluated = variant
+                        .evaluate_best_hand(&self.seats[idx].hole_cards, &self.board)
                         .expect("showdown hand must be evaluable");
                     self.seats[idx].revealed = true;
-                    hand_ranks.push((self.seats[idx].seat, rank));
+                    hand_ranks.push((self.seats[idx].seat, evaluated.rank));
                     events.push(GameEvent::ShowdownRevealed {
                         seat: self.seats[idx].seat,
                         hole_cards: self.seats[idx].hole_cards.clone(),
-                        hand_rank: rank,
+                        hand_rank: evaluated.rank,
+                        best_five: evaluated.best_five,
                     });
                 }
             }

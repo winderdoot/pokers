@@ -9,7 +9,9 @@ pub mod state;
 
 pub use bot::{Bot, CallingStationBot, RandomBot, TightAggressiveBot};
 pub use cards::{Card, Deck, ParseCardError, Rank, Suit};
-pub use eval::{HandCategory, HandRank, evaluate_5, evaluate_best_5};
+pub use eval::{
+    EvaluatedHand, HandCategory, HandRank, evaluate_5, evaluate_best_5, evaluate_best_5_with_cards,
+};
 pub use rules::{BettingLimit, BlindLevel, BlindSchedule, ForcedBets, Street, TexasHoldem, Variant};
 pub use sim::{SeatStanding, SimulationSummary, TournamentResult, run_batch, run_tournament};
 pub use state::{

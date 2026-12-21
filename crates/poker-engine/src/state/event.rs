@@ -49,6 +49,7 @@ pub enum GameEvent {
         seat: SeatId,
         hole_cards: Vec<Card>,
         hand_rank: HandRank,
+        best_five: [Card; 5],
     },
     PotAwarded {
         pot_index: usize,
