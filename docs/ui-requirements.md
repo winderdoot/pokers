@@ -1,5 +1,7 @@
 # Rough UI Requirements (Initial Prototype)
 
+> **Status:** historical. The prototype described here has been built, and the app now runs on the real `poker-engine`. For the current design, see [frontend-architecture.md](frontend-architecture.md).
+
 This document captures the initial UI requirements for the desktop poker table simulator built in **Slint** (Royalty-Free license). Simulation & analytics views are intentionally deferred for now; the immediate goal is an interactive UI shell and an active table view suitable for experimenting with Slint layouts and card animations.
 
 ---

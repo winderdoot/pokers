@@ -16,6 +16,7 @@ crates/poker-app/src/
 │   ├── quick_cut.rs           # QuickCutAnimation
 │   ├── casino_wash.rs         # CasinoWashAnimation
 │   └── grand_shuffle.rs       # GrandShuffleAnimation
+├── audio/                     # Sound engine: cue config, asset decoding, mixer
 ├── models/                    # Shared UI state, enums, and Slint adapters
 │   ├── mod.rs
 │   ├── card.rs                # CardData helpers & deck builders

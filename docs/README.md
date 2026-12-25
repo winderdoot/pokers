@@ -7,6 +7,7 @@ This folder holds project requirements, architecture decisions, and design speci
 - [frontend-architecture.md](frontend-architecture.md) — Rust code organization guidelines for `crates/poker-app` (composition root, per-screen controllers, and shared UI models).
 - [backend-architecture.md](backend-architecture.md) — Requirements, module layout, state machine design, and variant extensibility for `crates/poker-engine`.
 - [bots-architecture.md](bots-architecture.md) — Architecture decisions and guidelines for `crates/poker-bots` (heuristic bot archetypes and OpenRouter LLM integration).
+- [phases/](phases/) — Checklists for repository work, one file per phase.
 
 ## Planned
 - Headless simulation metrics & plotting requirements
