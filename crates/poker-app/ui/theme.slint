@@ -232,6 +232,13 @@ export struct SimPairwiseCell {
     col-name: string,
     win-rate: string,
     avg-hands: string,
+    record: string,
     win-pct-val: float,
     is-self: bool,
+}
+
+export struct SimMatrixRow {
+    rank: int,
+    bot-name: string,
+    cells: [SimPairwiseCell],
 }

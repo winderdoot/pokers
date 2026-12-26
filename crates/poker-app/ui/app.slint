@@ -1,4 +1,4 @@
-import { Theme, UiAudio, SeatData, FreeModelItem, LlmThoughtItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData, SimBotItem, SimResultRow, SimPairwiseCell } from "theme.slint";
+import { Theme, UiAudio, SeatData, FreeModelItem, LlmThoughtItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData, SimBotItem, SimResultRow, SimPairwiseCell, SimMatrixRow } from "theme.slint";
 import { LauncherView } from "launcher.slint";
 import { TableSetupView } from "table_setup.slint";
 import { ActiveTableView } from "active_table.slint";
@@ -7,7 +7,7 @@ import { AnimationViewerView } from "animation_viewer.slint";
 import { SimulationView } from "simulation.slint";
 import { OptionsModal } from "options_modal.slint";
 
-export { Theme, UiAudio, SeatData, FreeModelItem, LlmThoughtItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData, SimBotItem, SimResultRow, SimPairwiseCell }
+export { Theme, UiAudio, SeatData, FreeModelItem, LlmThoughtItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData, SimBotItem, SimResultRow, SimPairwiseCell, SimMatrixRow }
 
 export component AppWindow inherits Window {
     title: "Poker Table Simulator";
@@ -123,7 +123,7 @@ export component AppWindow inherits Window {
     in property <string> sim-warning-banner: "";
     in property <[SimResultRow]> sim-results;
     in property <[string]> sim-matrix-headers;
-    in property <[SimPairwiseCell]> sim-matrix-cells;
+    in property <[SimMatrixRow]> sim-matrix-rows;
     in property <bool> sim-show-matrix: false;
     in property <bool> sim-has-results: false;
 
@@ -329,7 +329,7 @@ export component AppWindow inherits Window {
         warning-banner: root.sim-warning-banner;
         results: root.sim-results;
         matrix-headers: root.sim-matrix-headers;
-        matrix-cells: root.sim-matrix-cells;
+        matrix-rows: root.sim-matrix-rows;
         show-matrix: root.sim-show-matrix;
         has-results: root.sim-has-results;
 

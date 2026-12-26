@@ -16,7 +16,7 @@ use poker_engine::{
 };
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
-use crate::{AppWindow, ExternalBotFactory, SimBotItem, SimPairwiseCell, SimResultRow};
+use crate::{AppWindow, ExternalBotFactory, SimBotItem, SimMatrixRow, SimPairwiseCell, SimResultRow};
 
 const POLL_INTERVAL_MS: u64 = 50;
 
@@ -189,6 +189,26 @@ pub struct ResultRowData {
 }
 
 #[derive(Debug, Clone)]
+pub struct MatrixCellData {
+    pub row_index: usize,
+    pub col_index: usize,
+    pub row_name: String,
+    pub col_name: String,
+    pub win_rate: String,
+    pub avg_hands: String,
+    pub record: String,
+    pub win_pct_val: f32,
+    pub is_self: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatrixRowData {
+    pub rank: usize,
+    pub bot_name: String,
+    pub cells: Vec<MatrixCellData>,
+}
+
+#[derive(Debug, Clone)]
 pub struct CompletedReport {
     pub mode: SimMode,
     pub total_pairs: usize,
@@ -197,7 +217,7 @@ pub struct CompletedReport {
     pub cancelled: bool,
     pub rows: Vec<ResultRowData>,
     pub matrix_headers: Vec<String>,
-    pub matrix_cells: Vec<SimPairwiseCell>,
+    pub matrix_rows: Vec<MatrixRowData>,
     pub warning_banner: String,
 }
 
@@ -550,6 +570,24 @@ impl SimulationState {
                 r.max_ms,
             ));
         }
+        if !report.matrix_rows.is_empty() {
+            out.push_str("\n## Pairwise Winrate Matrix (Row vs Column)\n\n| Bot |");
+            for h in &report.matrix_headers {
+                out.push_str(&format!(" {h} |"));
+            }
+            out.push_str("\n| :--- |");
+            for _ in &report.matrix_headers {
+                out.push_str(" :-: |");
+            }
+            out.push('\n');
+            for row in &report.matrix_rows {
+                out.push_str(&format!("| #{rank} {name} |", rank = row.rank, name = row.bot_name));
+                for cell in &row.cells {
+                    out.push_str(&format!(" {} |", cell.win_rate));
+                }
+                out.push('\n');
+            }
+        }
         out
     }
 }
@@ -617,7 +655,7 @@ fn aggregate_round_robin(
     names: &[String],
     matchups: &[DuplicateMatchupSummary],
     warn_p99_ms: Option<f64>,
-) -> (Vec<ResultRowData>, Vec<SimPairwiseCell>) {
+) -> (Vec<ResultRowData>, Vec<String>, Vec<MatrixRowData>) {
     #[derive(Default)]
     struct Acc {
         matches: usize,
@@ -634,12 +672,20 @@ fn aggregate_round_robin(
         samples: usize,
     }
 
+    struct PairEntry {
+        win_rate: f64,
+        avg_hands: f64,
+        wins: usize,
+        losses: usize,
+        draws: usize,
+    }
+
     let mut map: HashMap<String, Acc> = HashMap::new();
     for name in names {
         map.entry(name.clone()).or_default();
     }
 
-    let mut cells: Vec<SimPairwiseCell> = Vec::with_capacity(matchups.len() * 2);
+    let mut pair_map: HashMap<(String, String), PairEntry> = HashMap::with_capacity(matchups.len() * 2);
     for m in matchups {
         // Candidate (A) perspective
         {
@@ -674,33 +720,31 @@ fn aggregate_round_robin(
             b.samples += m.opponent_latency.samples;
         }
 
-        let r_idx = names.iter().position(|n| n == &m.candidate_name).unwrap_or(0);
-        let c_idx = names.iter().position(|n| n == &m.opponent_name).unwrap_or(0);
         let opp_win = if m.matches_played == 0 {
             0.0
         } else {
             (m.opponent_wins as f64 + 0.5 * m.draws as f64) / m.matches_played as f64
         };
-        cells.push(SimPairwiseCell {
-            row_index: r_idx as i32,
-            col_index: c_idx as i32,
-            row_name: SharedString::from(m.candidate_name.as_str()),
-            col_name: SharedString::from(m.opponent_name.as_str()),
-            win_rate: SharedString::from(format!("{:.1}%", m.win_rate * 100.0)),
-            avg_hands: SharedString::from(format!("{:.1}h", m.avg_hands_to_win_candidate)),
-            win_pct_val: (m.win_rate * 100.0) as f32,
-            is_self: false,
-        });
-        cells.push(SimPairwiseCell {
-            row_index: c_idx as i32,
-            col_index: r_idx as i32,
-            row_name: SharedString::from(m.opponent_name.as_str()),
-            col_name: SharedString::from(m.candidate_name.as_str()),
-            win_rate: SharedString::from(format!("{:.1}%", opp_win * 100.0)),
-            avg_hands: SharedString::from(format!("{:.1}h", m.avg_hands_to_win_opponent)),
-            win_pct_val: (opp_win * 100.0) as f32,
-            is_self: false,
-        });
+        pair_map.insert(
+            (m.candidate_name.clone(), m.opponent_name.clone()),
+            PairEntry {
+                win_rate: m.win_rate,
+                avg_hands: m.avg_hands_to_win_candidate,
+                wins: m.candidate_wins,
+                losses: m.opponent_wins,
+                draws: m.draws,
+            },
+        );
+        pair_map.insert(
+            (m.opponent_name.clone(), m.candidate_name.clone()),
+            PairEntry {
+                win_rate: opp_win,
+                avg_hands: m.avg_hands_to_win_opponent,
+                wins: m.opponent_wins,
+                losses: m.candidate_wins,
+                draws: m.draws,
+            },
+        );
     }
 
     let mut rows: Vec<ResultRowData> = names
@@ -770,7 +814,74 @@ fn aggregate_round_robin(
         r.rank = i + 1;
     }
 
-    (rows, cells)
+    // Order matrix rows and columns by final standings rank.
+    let ordered_names: Vec<String> = rows.iter().map(|r| r.label.clone()).collect();
+    let matrix_rows: Vec<MatrixRowData> = ordered_names
+        .iter()
+        .enumerate()
+        .map(|(r_idx, row_name)| {
+            let cells = ordered_names
+                .iter()
+                .enumerate()
+                .map(|(c_idx, col_name)| {
+                    if r_idx == c_idx {
+                        MatrixCellData {
+                            row_index: r_idx,
+                            col_index: c_idx,
+                            row_name: row_name.clone(),
+                            col_name: col_name.clone(),
+                            win_rate: "—".to_string(),
+                            avg_hands: String::new(),
+                            record: String::new(),
+                            win_pct_val: 50.0,
+                            is_self: true,
+                        }
+                    } else if let Some(entry) =
+                        pair_map.get(&(row_name.clone(), col_name.clone()))
+                    {
+                        let pct = entry.win_rate * 100.0;
+                        MatrixCellData {
+                            row_index: r_idx,
+                            col_index: c_idx,
+                            row_name: row_name.clone(),
+                            col_name: col_name.clone(),
+                            win_rate: format!("{pct:.1}%"),
+                            avg_hands: if entry.avg_hands > 0.0 {
+                                format!("{:.1}h", entry.avg_hands)
+                            } else {
+                                "—".to_string()
+                            },
+                            record: format!(
+                                "{}W / {}L / {}D",
+                                entry.wins, entry.losses, entry.draws
+                            ),
+                            win_pct_val: pct as f32,
+                            is_self: false,
+                        }
+                    } else {
+                        MatrixCellData {
+                            row_index: r_idx,
+                            col_index: c_idx,
+                            row_name: row_name.clone(),
+                            col_name: col_name.clone(),
+                            win_rate: "—".to_string(),
+                            avg_hands: String::new(),
+                            record: "Not played".to_string(),
+                            win_pct_val: -1.0,
+                            is_self: false,
+                        }
+                    }
+                })
+                .collect();
+            MatrixRowData {
+                rank: r_idx + 1,
+                bot_name: row_name.clone(),
+                cells,
+            }
+        })
+        .collect();
+
+    (rows, ordered_names, matrix_rows)
 }
 
 fn push_report_to_ui(ui: &AppWindow, report: &CompletedReport) {
@@ -842,8 +953,35 @@ fn push_report_to_ui(ui: &AppWindow, report: &CompletedReport) {
         .map(|s| SharedString::from(s.as_str()))
         .collect();
     ui.set_sim_matrix_headers(ModelRc::new(VecModel::from(headers)));
-    ui.set_sim_matrix_cells(ModelRc::new(VecModel::from(report.matrix_cells.clone())));
-    ui.set_sim_show_matrix(!report.matrix_cells.is_empty());
+
+    let slint_matrix_rows: Vec<SimMatrixRow> = report
+        .matrix_rows
+        .iter()
+        .map(|row| {
+            let cells: Vec<SimPairwiseCell> = row
+                .cells
+                .iter()
+                .map(|c| SimPairwiseCell {
+                    row_index: c.row_index as i32,
+                    col_index: c.col_index as i32,
+                    row_name: SharedString::from(c.row_name.as_str()),
+                    col_name: SharedString::from(c.col_name.as_str()),
+                    win_rate: SharedString::from(c.win_rate.as_str()),
+                    avg_hands: SharedString::from(c.avg_hands.as_str()),
+                    record: SharedString::from(c.record.as_str()),
+                    win_pct_val: c.win_pct_val,
+                    is_self: c.is_self,
+                })
+                .collect();
+            SimMatrixRow {
+                rank: row.rank as i32,
+                bot_name: SharedString::from(row.bot_name.as_str()),
+                cells: ModelRc::new(VecModel::from(cells)),
+            }
+        })
+        .collect();
+    ui.set_sim_matrix_rows(ModelRc::new(VecModel::from(slint_matrix_rows)));
+    ui.set_sim_show_matrix(!report.matrix_rows.is_empty());
 }
 
 struct ActiveRun {
@@ -1241,7 +1379,7 @@ fn run_worker(
                 cancelled,
                 rows,
                 matrix_headers: Vec::new(),
-                matrix_cells: Vec::new(),
+                matrix_rows: Vec::new(),
                 warning_banner,
             })
         }
@@ -1278,7 +1416,7 @@ fn run_worker(
                 cancelled,
                 rows,
                 matrix_headers: Vec::new(),
-                matrix_cells: Vec::new(),
+                matrix_rows: Vec::new(),
                 warning_banner,
             })
         }
@@ -1328,7 +1466,7 @@ fn run_worker(
                 cancelled: series.cancelled,
                 rows,
                 matrix_headers: Vec::new(),
-                matrix_cells: Vec::new(),
+                matrix_rows: Vec::new(),
                 warning_banner,
             })
         }
@@ -1347,7 +1485,8 @@ fn run_worker(
             .map_err(|e| e.to_string())?;
             let total_pairs: usize = series.matchups.iter().map(|m| m.pairs_completed).sum();
             let total_hands: u64 = series.matchups.iter().map(|m| m.total_hands).sum();
-            let (rows, cells) = aggregate_round_robin(&names, &series.matchups, warn_p99_ms);
+            let (rows, ordered_headers, matrix_rows) =
+                aggregate_round_robin(&names, &series.matchups, warn_p99_ms);
             let warning_banner = build_warning_banner(&rows, clock);
             Ok(CompletedReport {
                 mode,
@@ -1356,8 +1495,8 @@ fn run_worker(
                 elapsed: series.elapsed,
                 cancelled: series.cancelled,
                 rows,
-                matrix_headers: names,
-                matrix_cells: cells,
+                matrix_headers: ordered_headers,
+                matrix_rows,
                 warning_banner,
             })
         }
@@ -1421,7 +1560,7 @@ fn run_worker(
                 cancelled: false,
                 rows,
                 matrix_headers: Vec::new(),
-                matrix_cells: Vec::new(),
+                matrix_rows: Vec::new(),
                 warning_banner: String::new(),
             })
         }
@@ -1512,7 +1651,7 @@ mod tests {
                 has_warning: false,
             }],
             matrix_headers: vec![],
-            matrix_cells: vec![],
+            matrix_rows: vec![],
             warning_banner: String::new(),
         };
         let csv = SimulationState::format_csv(&report);
@@ -1521,5 +1660,57 @@ mod tests {
         let md = SimulationState::format_markdown(&report);
         assert!(md.contains("Simulation Lab Report"));
         assert!(md.contains("42.5"));
+    }
+
+    #[test]
+    fn round_robin_builds_ranked_square_winrate_matrix() {
+        let names = vec!["Alpha".to_string(), "Beta".to_string(), "Gamma".to_string()];
+        let make_matchup = |a: &str, b: &str, a_wins: usize, b_wins: usize, a_h: f64, b_h: f64| {
+            let total = a_wins + b_wins;
+            DuplicateMatchupSummary {
+                candidate_name: a.to_string(),
+                opponent_name: b.to_string(),
+                pairs_completed: total / 2,
+                matches_played: total,
+                candidate_wins: a_wins,
+                opponent_wins: b_wins,
+                draws: 0,
+                candidate_sweeps: a_wins / 2,
+                opponent_sweeps: b_wins / 2,
+                splits: 0,
+                win_rate: a_wins as f64 / total as f64,
+                win_rate_ci95: 0.0,
+                avg_hands_to_win_candidate: a_h,
+                avg_hands_to_win_opponent: b_h,
+                total_hands: 200,
+                bb_per_100: 0.0,
+                bb_per_100_ci95: 0.0,
+                candidate_stats: HudStats::default(),
+                opponent_stats: HudStats::default(),
+                candidate_latency: LatencySummary::default(),
+                opponent_latency: LatencySummary::default(),
+            }
+        };
+        // Beta beats everyone (80% vs Alpha, 90% vs Gamma), Alpha beats Gamma (70%).
+        let matchups = vec![
+            make_matchup("Alpha", "Beta", 2, 8, 30.0, 22.0),
+            make_matchup("Alpha", "Gamma", 7, 3, 25.0, 40.0),
+            make_matchup("Beta", "Gamma", 9, 1, 18.0, 50.0),
+        ];
+        let (rows, headers, matrix_rows) = aggregate_round_robin(&names, &matchups, None);
+        assert_eq!(headers, vec!["Beta", "Alpha", "Gamma"]);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(matrix_rows.len(), 3);
+        for (r, mrow) in matrix_rows.iter().enumerate() {
+            assert_eq!(mrow.rank, r + 1);
+            assert_eq!(mrow.cells.len(), 3);
+            assert!(mrow.cells[r].is_self);
+            assert_eq!(mrow.cells[r].win_rate, "—");
+        }
+        // Beta (#1, idx 0) vs Alpha (#2, idx 1) = 80.0%, and Alpha vs Beta = 20.0%
+        assert_eq!(matrix_rows[0].cells[1].win_rate, "80.0%");
+        assert_eq!(matrix_rows[0].cells[1].record, "8W / 2L / 0D");
+        assert_eq!(matrix_rows[1].cells[0].win_rate, "20.0%");
+        assert_eq!(matrix_rows[1].cells[0].record, "2W / 8L / 0D");
     }
 }
