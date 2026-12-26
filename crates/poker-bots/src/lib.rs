@@ -1,30 +1,146 @@
-//! Concrete poker bots (pure-Rust heuristic archetypes + OpenRouter LLM integration).
+//! Concrete poker bots (pure-Rust heuristic archetypes + optional OpenRouter LLM integration).
 //!
 //! All bots interact with `poker-engine` solely through [`poker_engine::Bot`] and
 //! the sanitized [`poker_engine::PlayerView`] -> [`poker_engine::PlayerAction`] boundary.
+//!
+//! Disable default features (`default-features = false`) to compile pure-Rust bots with
+//! zero HTTP/TLS or serialization dependencies.
 
 pub mod archetypes;
 pub mod basic;
+#[cfg(feature = "llm")]
 pub mod catalog;
+#[cfg(feature = "llm")]
 pub mod env_config;
 pub mod helpers;
+#[cfg(feature = "llm")]
 pub mod openrouter;
+#[cfg(feature = "llm")]
 pub mod parser;
+#[cfg(feature = "llm")]
 pub mod prompt;
 
 pub use archetypes::{
     EquitySharkBot, ManiacBot, NitBot, PushFoldBot, TiltBot, TrapperBot,
 };
 pub use basic::{CallingStationBot, RandomBot, TightAggressiveBot};
+#[cfg(feature = "llm")]
 pub use catalog::{
     FreeModelEntry, ModelTier, OPENROUTER_FREE_ROUTER, default_free_models, fetch_free_models,
 };
+#[cfg(feature = "llm")]
 pub use env_config::{
     ApiKeyStatus, DEFAULT_API_KEY_NAME, DEFAULT_ENV_FILE_PATH, EnvKeyConfig, resolve_api_key,
 };
+#[cfg(feature = "llm")]
 pub use openrouter::{LlmStreamUpdate, OpenRouterRequest, decide_with_openrouter};
+#[cfg(feature = "llm")]
 pub use parser::LlmDecision;
+use poker_engine::Bot;
+#[cfg(feature = "llm")]
 pub use prompt::LlmPersona;
+
+/// Catalog identifier for all built-in pure-Rust heuristic poker bots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BotKind {
+    CallingStation,
+    Nit,
+    Maniac,
+    Random,
+    TightAggressive,
+    Trapper,
+    EquityShark,
+    PushFold,
+    Tilt,
+}
+
+impl BotKind {
+    /// All built-in heuristic bots in gauntlet display order (Core 5 first, Extended 4 next).
+    pub const ALL: [BotKind; 9] = [
+        BotKind::CallingStation,
+        BotKind::Nit,
+        BotKind::Maniac,
+        BotKind::Random,
+        BotKind::TightAggressive,
+        BotKind::Trapper,
+        BotKind::EquityShark,
+        BotKind::PushFold,
+        BotKind::Tilt,
+    ];
+
+    /// Stable machine identifier used in CLI flags and UI models.
+    pub const fn id(self) -> &'static str {
+        match self {
+            BotKind::CallingStation => "station",
+            BotKind::Nit => "nit",
+            BotKind::Maniac => "maniac",
+            BotKind::Random => "random",
+            BotKind::TightAggressive => "tag",
+            BotKind::Trapper => "trapper",
+            BotKind::EquityShark => "shark",
+            BotKind::PushFold => "shover",
+            BotKind::Tilt => "tilt",
+        }
+    }
+
+    /// Short human-readable bot name.
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            BotKind::CallingStation => "Station Bot",
+            BotKind::Nit => "Nit Bot",
+            BotKind::Maniac => "Maniac Bot",
+            BotKind::Random => "Random Bot",
+            BotKind::TightAggressive => "Tight Bot",
+            BotKind::Trapper => "Trapper Bot",
+            BotKind::EquityShark => "Shark Bot",
+            BotKind::PushFold => "Shover Bot",
+            BotKind::Tilt => "Tilt Bot",
+        }
+    }
+
+    /// Concise playstyle summary for simulation pickers and reports.
+    pub const fn description(self) -> &'static str {
+        match self {
+            BotKind::CallingStation => "Passive caller; rarely folds once in a pot",
+            BotKind::Nit => "Ultra-tight rock; waits for premium holdings",
+            BotKind::Maniac => "Loose-aggressive; relentless raises & bluffs",
+            BotKind::Random => "Uniformly random wildcard across legal actions",
+            BotKind::TightAggressive => "Rule-based tight-aggressive (TAG) baseline",
+            BotKind::Trapper => "Slow-plays monsters, springs Turn/River traps",
+            BotKind::EquityShark => "Seeded Monte Carlo pot-odds & position player",
+            BotKind::PushFold => "Disciplined deep, push/fold shove when <= 12 BB",
+            BotKind::Tilt => "Starts calm; big pot losses trigger reckless play",
+        }
+    }
+
+    /// Returns `true` for the core 5-opponent baseline gauntlet.
+    pub const fn is_core_baseline(self) -> bool {
+        matches!(
+            self,
+            BotKind::CallingStation
+                | BotKind::Nit
+                | BotKind::Maniac
+                | BotKind::Random
+                | BotKind::TightAggressive
+        )
+    }
+
+    /// Constructs a fresh boxed instance of this bot archetype.
+    pub fn build(self) -> Box<dyn Bot> {
+        let name = self.display_name();
+        match self {
+            BotKind::CallingStation => Box::new(CallingStationBot::new(name)),
+            BotKind::Nit => Box::new(NitBot::new(name)),
+            BotKind::Maniac => Box::new(ManiacBot::new(name)),
+            BotKind::Random => Box::new(RandomBot::new(name)),
+            BotKind::TightAggressive => Box::new(TightAggressiveBot::new(name)),
+            BotKind::Trapper => Box::new(TrapperBot::new(name)),
+            BotKind::EquityShark => Box::new(EquitySharkBot::new(name)),
+            BotKind::PushFold => Box::new(PushFoldBot::new(name)),
+            BotKind::Tilt => Box::new(TiltBot::new(name)),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -177,5 +293,20 @@ mod tests {
             max_tilt > 0.0,
             "TiltBot should accumulate tilt after losing blinds/pots"
         );
+        tilt_bot.on_new_match();
+        assert_eq!(tilt_bot.tilt_level(), 0.0);
+    }
+
+    #[test]
+    fn bot_kind_catalog_has_five_core_and_four_extended() {
+        assert_eq!(BotKind::ALL.len(), 9);
+        assert_eq!(
+            BotKind::ALL.iter().filter(|b| b.is_core_baseline()).count(),
+            5
+        );
+        for kind in BotKind::ALL {
+            let bot = kind.build();
+            assert_eq!(bot.name(), kind.display_name());
+        }
     }
 }

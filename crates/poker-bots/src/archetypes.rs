@@ -558,4 +558,10 @@ impl Bot for TiltBot {
             self.calm_bot.decide(view, rng)
         }
     }
+
+    fn on_new_match(&mut self) {
+        self.last_hand_number = 0;
+        self.last_known_stack = None;
+        self.tilt = 0.0;
+    }
 }
