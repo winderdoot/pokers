@@ -1,5 +1,5 @@
 import { ScrollView, LineEdit } from "std-widgets.slint";
-import { Theme, UiAudio, SimBotItem, SimResultRow, SimPairwiseCell } from "theme.slint";
+import { Theme, UiAudio, SimBotItem, SimResultRow, SimPairwiseCell, SimMatrixRow } from "theme.slint";
 
 component ModeChip inherits Rectangle {
     in property <string> label;
@@ -373,6 +373,77 @@ component HoverMetricCell inherits Rectangle {
     }
 }
 
+component MatrixCellTile inherits Rectangle {
+    in property <SimPairwiseCell> cell;
+    in property <string> tip-owner;
+    callback hover-changed(bool, string, string, string, length, length, length);
+
+    border-radius: 5px;
+    background: root.cell.is-self || root.cell.win-pct-val < 0.0
+        ? #0e131a
+        : (root.cell.win-pct-val >= 60.0 ? #143d27
+            : (root.cell.win-pct-val >= 52.0 ? #132c20
+                : (root.cell.win-pct-val > 48.0 ? #1b222c
+                    : (root.cell.win-pct-val >= 40.0 ? #2f1b1d : #42191c))));
+    border-width: 1px;
+    border-color: touch.has-hover && !root.cell.is-self ? Theme.brass-muted : Theme.border-subtle;
+    animate border-color { duration: 90ms; }
+
+    if root.cell.is-self || root.cell.win-pct-val < 0.0 : Text {
+        width: 100%;
+        height: 100%;
+        text: "—";
+        color: Theme.text-muted;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if !root.cell.is-self && root.cell.win-pct-val >= 0.0 : VerticalLayout {
+        alignment: center;
+        spacing: 1px;
+
+        Text {
+            text: root.cell.win-rate;
+            color: root.cell.win-pct-val >= 60.0 ? #4ade80
+                : (root.cell.win-pct-val >= 52.0 ? #86efac
+                    : (root.cell.win-pct-val > 48.0 ? Theme.text-primary
+                        : (root.cell.win-pct-val >= 40.0 ? #fca5a5 : #f87171)));
+            font-size: 11px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+
+        if root.cell.avg-hands != "" : Text {
+            text: root.cell.avg-hands;
+            color: Theme.text-muted;
+            font-size: 9px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        changed has-hover => {
+            if !root.cell.is-self {
+                root.hover-changed(
+                    self.has-hover,
+                    root.tip-owner,
+                    root.cell.row-name + " vs " + root.cell.col-name,
+                    root.cell.win-pct-val < 0.0
+                        ? "Matchup was not completed (simulation cancelled early)."
+                        : ("Row win rate: " + root.cell.win-rate + " (" + root.cell.record + ") · Avg hands to win: " + root.cell.avg-hands + "."),
+                    root.absolute-position.x + root.width / 2,
+                    root.absolute-position.y,
+                    root.absolute-position.y + root.height,
+                );
+            }
+        }
+    }
+}
+
 component ParamEditModal inherits Rectangle {
     in property <string> title;
     in property <string> constraint-badge;
@@ -552,7 +623,7 @@ export component SimulationView inherits Rectangle {
 
     in property <[SimResultRow]> results;
     in property <[string]> matrix-headers;
-    in property <[SimPairwiseCell]> matrix-cells;
+    in property <[SimMatrixRow]> matrix-rows;
     in property <bool> show-matrix: false;
     in property <bool> has-results: false;
 
@@ -1627,30 +1698,140 @@ export component SimulationView inherits Rectangle {
                                 }
                             }
 
-                            // Pairwise Matrix (Round Robin mode)
+                            // Pairwise Winrate Matrix (Round Robin mode)
                             if root.show-matrix : VerticalLayout {
                                 spacing: 6px;
-                                Text {
-                                    text: "PAIRWISE MATRIX (ROW WIN % / AVG HANDS)";
-                                    color: Theme.brass;
-                                    font-size: 10px;
-                                    font-weight: 700;
-                                    letter-spacing: 0.8px;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text {
+                                        text: "PAIRWISE WINRATE MATRIX (ROW VS COLUMN)";
+                                        color: Theme.brass;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 0.8px;
+                                    }
+                                    Text {
+                                        text: "Hover cell for W/L/D record";
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                    }
                                 }
 
-                                for cell in root.matrix-cells : Rectangle {
-                                    height: 28px;
-                                    border-radius: 5px;
-                                    background: cell.is-self ? #10151c : (cell.win-pct-val >= 55.0 ? #123022 : (cell.win-pct-val <= 45.0 ? #2e1919 : #1c222b));
+                                Rectangle {
+                                    border-radius: 8px;
+                                    background: #10151c;
                                     border-width: 1px;
                                     border-color: Theme.border-subtle;
 
-                                    HorizontalLayout {
-                                        padding-left: 10px;
-                                        padding-right: 10px;
-                                        alignment: space-between;
-                                        Text { text: cell.row-name + "  vs  " + cell.col-name; color: Theme.text-secondary; font-size: 11px; vertical-alignment: center; }
-                                        Text { text: cell.win-rate + "  ·  " + cell.avg-hands; color: cell.win-pct-val >= 55.0 ? Theme.accent : (cell.win-pct-val <= 45.0 ? #fca5a5 : Theme.text-primary); font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    VerticalLayout {
+                                        padding: 8px;
+
+                                        matrix-scroll := ScrollView {
+                                            property <length> min-grid-w: 126px + root.matrix-headers.length * 76px;
+                                            property <bool> needs-hscroll: self.min-grid-w > self.visible-width;
+                                            height: 30px + root.matrix-rows.length * 46px + (self.needs-hscroll ? 16px : 4px);
+
+                                            VerticalLayout {
+                                                width: max(matrix-scroll.visible-width, matrix-scroll.min-grid-w);
+                                                spacing: 4px;
+
+                                                // Matrix column headers
+                                                HorizontalLayout {
+                                                    height: 28px;
+                                                    spacing: 4px;
+
+                                                    Rectangle {
+                                                        width: 126px;
+                                                        border-radius: 4px;
+                                                        background: #0d1218;
+                                                        Text {
+                                                            text: "ROW \\ COL";
+                                                            color: Theme.text-muted;
+                                                            font-size: 9px;
+                                                            font-weight: 700;
+                                                            letter-spacing: 0.6px;
+                                                            horizontal-alignment: center;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+
+                                                    for col-name[c-idx] in root.matrix-headers : MetricHeaderCell {
+                                                        horizontal-stretch: 1;
+                                                        min-width: 0px;
+                                                        preferred-width: 0px;
+                                                        label: col-name;
+                                                        align: center;
+                                                        tip-owner: "mat-col-" + c-idx;
+                                                        tip-title: "#" + (c-idx + 1) + "  " + col-name;
+                                                        tip-body: "Opponent column. Each cell in this column shows the row bot's win % against " + col-name + ".";
+                                                        hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                                    }
+                                                }
+
+                                                // Matrix body rows (ordered by standings rank)
+                                                for mrow[r-idx] in root.matrix-rows : HorizontalLayout {
+                                                    height: 42px;
+                                                    spacing: 4px;
+
+                                                    Rectangle {
+                                                        width: 126px;
+                                                        border-radius: 5px;
+                                                        background: mrow.rank == 1 ? #13261d : #141a22;
+                                                        border-width: 1px;
+                                                        border-color: row-hdr-touch.has-hover ? Theme.brass-muted : Theme.border-subtle;
+
+                                                        HorizontalLayout {
+                                                            padding-left: 7px;
+                                                            padding-right: 6px;
+                                                            spacing: 5px;
+
+                                                            Text {
+                                                                text: "#" + mrow.rank;
+                                                                color: mrow.rank == 1 ? Theme.brass : Theme.text-muted;
+                                                                font-size: 10px;
+                                                                font-weight: 700;
+                                                                vertical-alignment: center;
+                                                            }
+
+                                                            Text {
+                                                                horizontal-stretch: 1;
+                                                                min-width: 0px;
+                                                                text: mrow.bot-name;
+                                                                color: Theme.text-primary;
+                                                                font-size: 11px;
+                                                                font-weight: 600;
+                                                                vertical-alignment: center;
+                                                                overflow: elide;
+                                                            }
+                                                        }
+
+                                                        row-hdr-touch := TouchArea {
+                                                            changed has-hover => {
+                                                                root.handle-hover(
+                                                                    self.has-hover,
+                                                                    "mat-row-" + r-idx,
+                                                                    "#" + mrow.rank + "  " + mrow.bot-name,
+                                                                    "Each cell across this row shows " + mrow.bot-name + "'s win % against the column opponent.",
+                                                                    parent.absolute-position.x + parent.width / 2,
+                                                                    parent.absolute-position.y,
+                                                                    parent.absolute-position.y + parent.height,
+                                                                );
+                                                            }
+                                                        }
+                                                    }
+
+                                                    for cell[c-idx] in mrow.cells : MatrixCellTile {
+                                                        horizontal-stretch: 1;
+                                                        min-width: 0px;
+                                                        preferred-width: 0px;
+                                                        cell: cell;
+                                                        tip-owner: "mat-cell-" + r-idx + "-" + c-idx;
+                                                        hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
