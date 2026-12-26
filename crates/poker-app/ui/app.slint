@@ -1,12 +1,13 @@
-import { Theme, UiAudio, SeatData, FreeModelItem, LlmThoughtItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData } from "theme.slint";
+import { Theme, UiAudio, SeatData, FreeModelItem, LlmThoughtItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData, SimBotItem, SimResultRow, SimPairwiseCell } from "theme.slint";
 import { LauncherView } from "launcher.slint";
 import { TableSetupView } from "table_setup.slint";
 import { ActiveTableView } from "active_table.slint";
 import { DeckViewerView } from "deck_viewer.slint";
 import { AnimationViewerView } from "animation_viewer.slint";
+import { SimulationView } from "simulation.slint";
 import { OptionsModal } from "options_modal.slint";
 
-export { Theme, UiAudio, SeatData, FreeModelItem, LlmThoughtItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData }
+export { Theme, UiAudio, SeatData, FreeModelItem, LlmThoughtItem, CardData, AnimatedCardData, AnimationItem, PotData, FlyingChipData, ShowdownHandData, TableMarkerData, DeckPoseData, DealingCardData, BoardRevealCardData, SimBotItem, SimResultRow, SimPairwiseCell }
 
 export component AppWindow inherits Window {
     title: "Poker Table Simulator";
@@ -17,7 +18,7 @@ export component AppWindow inherits Window {
     min-height: 720px;
     background: Theme.bg-dark;
 
-    // 0 = Launcher, 1 = Interactive Table Setup, 2 = Active Table, 3 = Deck Viewer, 4 = Animation Viewer
+    // 0 = Launcher, 1 = Interactive Table Setup, 2 = Active Table, 3 = Deck Viewer, 4 = Animation Viewer, 5 = Simulation Lab
     in-out property <int> current-screen: 0;
 
     in property <[SeatData]> seats;
@@ -96,6 +97,36 @@ export component AppWindow inherits Window {
     in property <float> min-raise: 40;
     in property <float> max-raise: 1000;
 
+    in property <int> sim-mode: 1;
+    in property <int> sim-preset: 0;
+    in-out property <string> sim-pairs-text: "25";
+    in-out property <string> sim-stack-text: "10000";
+    in-out property <string> sim-max-hands-text: "1000";
+    in-out property <string> sim-seed-text: "42";
+    in-out property <string> sim-sb-text: "50";
+    in-out property <string> sim-bb-text: "100";
+    in-out property <string> sim-hands-per-level-text: "20";
+    in property <int> sim-clock-mode: 1;
+    in property <bool> sim-measure-latency: true;
+    in property <[SimBotItem]> sim-bots;
+    in property <bool> sim-running: false;
+    in property <float> sim-progress: 0.0;
+    in property <string> sim-progress-label: "Ready";
+    in property <string> sim-status-message: "";
+    in property <bool> sim-status-is-error: false;
+    in property <string> sim-kpi-pairs: "0";
+    in property <string> sim-kpi-hands: "0";
+    in property <string> sim-kpi-elapsed: "—";
+    in property <string> sim-kpi-best-avg-win: "—";
+    in property <string> sim-kpi-peak-p99: "—";
+    in property <int> sim-kpi-warnings: 0;
+    in property <string> sim-warning-banner: "";
+    in property <[SimResultRow]> sim-results;
+    in property <[string]> sim-matrix-headers;
+    in property <[SimPairwiseCell]> sim-matrix-cells;
+    in property <bool> sim-show-matrix: false;
+    in property <bool> sim-has-results: false;
+
     callback add-seat();
     callback remove-seat(int);
     callback select-seat(int);
@@ -123,11 +154,23 @@ export component AppWindow inherits Window {
     callback select-animation(int);
     callback play-animation();
     callback reset-animation();
+    callback sim-select-mode(int);
+    callback sim-select-preset(int);
+    callback sim-select-clock-mode(int);
+    callback sim-toggle-measure-latency();
+    callback sim-select-candidate-bot(int);
+    callback sim-toggle-opponent-bot(int);
+    callback sim-quick-select-bots(int);
+    callback sim-run(string, string, string, string, string, string, string);
+    callback sim-cancel();
+    callback sim-export-csv();
+    callback sim-export-markdown();
 
     if current-screen == 0 : LauncherView {
         width: 100%;
         height: 100%;
         play-table => { root.current-screen = 1; }
+        open-simulation => { root.current-screen = 5; }
         open-deck-viewer => { root.current-screen = 3; }
         open-animation-viewer => { root.current-screen = 4; }
         open-options => { root.options-modal-open = true; }
@@ -255,6 +298,53 @@ export component AppWindow inherits Window {
         select-animation(idx) => { root.select-animation(idx); }
         play-animation => { root.play-animation(); }
         reset-animation => { root.reset-animation(); }
+    }
+
+    if current-screen == 5 : SimulationView {
+        width: 100%;
+        height: 100%;
+        mode: root.sim-mode;
+        preset: root.sim-preset;
+        pairs-text <=> root.sim-pairs-text;
+        stack-text <=> root.sim-stack-text;
+        max-hands-text <=> root.sim-max-hands-text;
+        seed-text <=> root.sim-seed-text;
+        sb-text <=> root.sim-sb-text;
+        bb-text <=> root.sim-bb-text;
+        hands-per-level-text <=> root.sim-hands-per-level-text;
+        clock-mode: root.sim-clock-mode;
+        measure-latency: root.sim-measure-latency;
+        bots: root.sim-bots;
+        running: root.sim-running;
+        progress: root.sim-progress;
+        progress-label: root.sim-progress-label;
+        status-message: root.sim-status-message;
+        status-is-error: root.sim-status-is-error;
+        kpi-pairs: root.sim-kpi-pairs;
+        kpi-hands: root.sim-kpi-hands;
+        kpi-elapsed: root.sim-kpi-elapsed;
+        kpi-best-avg-win: root.sim-kpi-best-avg-win;
+        kpi-peak-p99: root.sim-kpi-peak-p99;
+        kpi-warnings: root.sim-kpi-warnings;
+        warning-banner: root.sim-warning-banner;
+        results: root.sim-results;
+        matrix-headers: root.sim-matrix-headers;
+        matrix-cells: root.sim-matrix-cells;
+        show-matrix: root.sim-show-matrix;
+        has-results: root.sim-has-results;
+
+        back-to-launcher => { root.current-screen = 0; }
+        select-mode(m) => { root.sim-select-mode(m); }
+        select-preset(p) => { root.sim-select-preset(p); }
+        select-clock-mode(c) => { root.sim-select-clock-mode(c); }
+        toggle-measure-latency => { root.sim-toggle-measure-latency(); }
+        select-candidate-bot(idx) => { root.sim-select-candidate-bot(idx); }
+        toggle-opponent-bot(idx) => { root.sim-toggle-opponent-bot(idx); }
+        quick-select-bots(kind) => { root.sim-quick-select-bots(kind); }
+        run-simulation(pairs, stack, max-h, seed, sb, bb, hpl) => { root.sim-run(pairs, stack, max-h, seed, sb, bb, hpl); }
+        cancel-simulation => { root.sim-cancel(); }
+        export-csv => { root.sim-export-csv(); }
+        export-markdown => { root.sim-export-markdown(); }
     }
 
     if root.options-modal-open : OptionsModal {
