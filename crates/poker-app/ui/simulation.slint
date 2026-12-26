@@ -20,6 +20,7 @@ component ModeChip inherits Rectangle {
         font-weight: root.active ? 700 : 500;
         horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
     }
 
     touch := TouchArea {
@@ -68,16 +69,162 @@ component ActionButton inherits Rectangle {
     }
 }
 
+component ParamFieldCard inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> disabled: false;
+    callback clicked();
+
+    min-width: 0px;
+    preferred-width: 0px;
+    height: 50px;
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 3px;
+
+        Text {
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: 11px;
+            overflow: elide;
+        }
+
+        Rectangle {
+            height: 30px;
+            border-radius: 6px;
+            opacity: root.disabled ? 0.55 : 1.0;
+            background: !root.disabled && touch.has-hover ? #18212b : #10151c;
+            border-width: 1px;
+            border-color: !root.disabled && touch.has-hover ? Theme.accent : Theme.border;
+            animate background { duration: 100ms; }
+            animate border-color { duration: 100ms; }
+
+            HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 8px;
+                spacing: 4px;
+
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.value;
+                    color: Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                Text {
+                    text: "✎";
+                    color: !root.disabled && touch.has-hover ? Theme.accent : Theme.text-muted;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+            }
+
+            touch := TouchArea {
+                enabled: !root.disabled;
+                mouse-cursor: root.disabled ? default : pointer;
+                clicked => {
+                    UiAudio.button-clicked();
+                    root.clicked();
+                }
+            }
+        }
+    }
+}
+
+component SimpleSwitchRow inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked: false;
+    in property <string> tip-owner;
+    in property <string> tip-title;
+    in property <string> tip-body;
+    callback toggled();
+    callback hover-changed(bool, string, string, string, length, length, length);
+
+    height: 28px;
+    border-radius: 6px;
+    background: touch.has-hover ? #ffffff08 : transparent;
+    animate background { duration: 100ms; }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        alignment: space-between;
+        spacing: 8px;
+
+        Text {
+            text: root.label;
+            color: touch.has-hover ? Theme.text-primary : Theme.text-secondary;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        // Minimal pill switch
+        Rectangle {
+            width: 36px;
+            height: 20px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 10px;
+            background: root.checked ? Theme.accent : Theme.surface-elevated;
+            border-width: 1px;
+            border-color: root.checked ? Theme.accent : Theme.border;
+            animate background { duration: 120ms; }
+            animate border-color { duration: 120ms; }
+
+            Rectangle {
+                width: 14px;
+                height: 14px;
+                border-radius: 7px;
+                x: root.checked ? 19px : 3px;
+                y: 3px;
+                background: root.checked ? #052010 : Theme.text-secondary;
+                animate x { duration: 120ms; easing: ease-out; }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            UiAudio.button-clicked();
+            root.toggled();
+        }
+        changed has-hover => {
+            root.hover-changed(
+                self.has-hover,
+                root.tip-owner,
+                root.tip-title,
+                root.tip-body,
+                root.absolute-position.x + root.width / 2,
+                root.absolute-position.y,
+                root.absolute-position.y + root.height,
+            );
+        }
+    }
+}
+
 component KpiTile inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <color> value-color: Theme.text-primary;
+    in property <string> tip-owner;
+    in property <string> tip-title;
+    in property <string> tip-body;
+    callback hover-changed(bool, string, string, string, length, length, length);
 
-    min-height: 58px;
+    min-height: 56px;
     border-radius: 8px;
-    background: #12171e;
+    background: touch.has-hover ? #161d26 : #12171e;
     border-width: 1px;
-    border-color: Theme.border-subtle;
+    border-color: touch.has-hover ? Theme.brass-muted : Theme.border-subtle;
+    animate background { duration: 100ms; }
+    animate border-color { duration: 100ms; }
 
     VerticalLayout {
         padding-left: 12px;
@@ -89,9 +236,10 @@ component KpiTile inherits Rectangle {
 
         Text {
             text: root.label;
-            color: Theme.text-muted;
+            color: touch.has-hover ? Theme.text-secondary : Theme.text-muted;
             font-size: 10px;
             font-weight: 600;
+            overflow: elide;
         }
 
         Text {
@@ -100,6 +248,273 @@ component KpiTile inherits Rectangle {
             font-size: 15px;
             font-weight: 700;
             overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        changed has-hover => {
+            root.hover-changed(
+                self.has-hover,
+                root.tip-owner,
+                root.tip-title,
+                root.tip-body,
+                root.absolute-position.x + root.width / 2,
+                root.absolute-position.y,
+                root.absolute-position.y + root.height,
+            );
+        }
+    }
+}
+
+component MetricHeaderCell inherits Rectangle {
+    in property <string> label;
+    in property <TextHorizontalAlignment> align: center;
+    in property <string> tip-owner;
+    in property <string> tip-title;
+    in property <string> tip-body;
+    callback hover-changed(bool, string, string, string, length, length, length);
+
+    border-radius: 4px;
+    background: touch.has-hover && root.tip-body != "" ? #ffffff0e : transparent;
+    animate background { duration: 90ms; }
+
+    Text {
+        width: 100%;
+        height: 100%;
+        text: root.label;
+        color: touch.has-hover && root.tip-body != "" ? Theme.text-primary : Theme.text-muted;
+        font-size: 10px;
+        font-weight: 700;
+        horizontal-alignment: root.align;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    touch := TouchArea {
+        changed has-hover => {
+            if root.tip-body != "" {
+                root.hover-changed(
+                    self.has-hover,
+                    root.tip-owner,
+                    root.tip-title,
+                    root.tip-body,
+                    root.absolute-position.x + root.width / 2,
+                    root.absolute-position.y,
+                    root.absolute-position.y + root.height,
+                );
+            }
+        }
+    }
+}
+
+component HoverMetricCell inherits Rectangle {
+    in property <string> primary-text;
+    in property <string> secondary-text: "";
+    in property <color> text-color: Theme.text-secondary;
+    in property <length> text-size: 11px;
+    in property <int> text-weight: 500;
+    in property <string> tip-owner;
+    in property <string> tip-title;
+    in property <string> tip-body;
+    callback hover-changed(bool, string, string, string, length, length, length);
+
+    border-radius: 4px;
+    background: touch.has-hover ? #ffffff0a : transparent;
+    animate background { duration: 90ms; }
+
+    if root.secondary-text == "" : Text {
+        width: 100%;
+        height: 100%;
+        text: root.primary-text;
+        color: root.text-color;
+        font-size: root.text-size;
+        font-weight: root.text-weight;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    if root.secondary-text != "" : VerticalLayout {
+        alignment: center;
+        spacing: 1px;
+
+        Text {
+            text: root.primary-text;
+            color: root.text-color;
+            font-size: root.text-size;
+            font-weight: root.text-weight;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.secondary-text;
+            color: Theme.text-muted;
+            font-size: 10px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        changed has-hover => {
+            if root.tip-body != "" {
+                root.hover-changed(
+                    self.has-hover,
+                    root.tip-owner,
+                    root.tip-title,
+                    root.tip-body,
+                    root.absolute-position.x + root.width / 2,
+                    root.absolute-position.y,
+                    root.absolute-position.y + root.height,
+                );
+            }
+        }
+    }
+}
+
+component ParamEditModal inherits Rectangle {
+    in property <string> title;
+    in property <string> constraint-badge;
+    in property <string> explanation;
+    in property <[string]> quick-picks;
+    in-out property <string> draft-text;
+    callback apply(string);
+    callback cancel();
+
+    background: #00000088;
+
+    init => {
+        edit-input.focus();
+    }
+
+    TouchArea {
+        clicked => { root.cancel(); }
+    }
+
+    Rectangle {
+        width: min(parent.width - 36px, 400px);
+        height: self.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 12px;
+        background: Theme.surface;
+        border-width: 1.5px;
+        border-color: Theme.brass-muted;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: #000000dd;
+
+        TouchArea {}
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: 8px;
+
+                Text {
+                    text: root.title;
+                    color: Theme.text-primary;
+                    font-size: 15px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    height: 22px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 11px;
+                    background: #10151c;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text {
+                            text: root.constraint-badge;
+                            color: Theme.brass;
+                            font-size: 10px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border-subtle;
+            }
+
+            Text {
+                text: root.explanation;
+                color: Theme.text-secondary;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            edit-input := LineEdit {
+                text <=> root.draft-text;
+                input-type: number;
+                height: 34px;
+                accepted => {
+                    if root.draft-text != "" {
+                        UiAudio.button-clicked();
+                        root.apply(root.draft-text);
+                    }
+                }
+            }
+
+            if root.quick-picks.length > 0 : VerticalLayout {
+                spacing: 5px;
+                Text {
+                    text: "QUICK PICKS";
+                    color: Theme.text-muted;
+                    font-size: 9px;
+                    font-weight: 700;
+                    letter-spacing: 0.7px;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for pick in root.quick-picks : ModeChip {
+                        horizontal-stretch: 1;
+                        height: 26px;
+                        label: pick;
+                        active: root.draft-text == pick;
+                        clicked => { root.draft-text = pick; }
+                    }
+                }
+            }
+
+            if root.draft-text == "" : Text {
+                text: "Enter a numeric value to apply.";
+                color: Theme.accent-amber;
+                font-size: 11px;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                ActionButton {
+                    width: 84px;
+                    height: 32px;
+                    label: "Cancel";
+                    clicked => { root.cancel(); }
+                }
+
+                ActionButton {
+                    width: 88px;
+                    height: 32px;
+                    primary: true;
+                    label: "Apply";
+                    enabled-btn: root.draft-text != "";
+                    clicked => { root.apply(root.draft-text); }
+                }
+            }
         }
     }
 }
@@ -141,6 +556,19 @@ export component SimulationView inherits Rectangle {
     in property <bool> show-matrix: false;
     in property <bool> has-results: false;
 
+    // Parameter edit modal state (-1 = closed, 0..=6 = active field)
+    property <int> edit-field-id: -1;
+    property <string> edit-draft-text: "";
+
+    // Floating hover tooltip state
+    property <bool> tooltip-visible: false;
+    property <string> tooltip-owner: "";
+    property <string> tooltip-title: "";
+    property <string> tooltip-body: "";
+    property <length> tooltip-anchor-cx: 0px;
+    property <length> tooltip-anchor-top-y: 0px;
+    property <length> tooltip-anchor-bottom-y: 0px;
+
     callback back-to-launcher();
     callback select-mode(int);
     callback select-preset(int);
@@ -153,6 +581,92 @@ export component SimulationView inherits Rectangle {
     callback cancel-simulation();
     callback export-csv();
     callback export-markdown();
+
+    function handle-hover(active: bool, owner: string, title: string, body: string, abs-cx: length, abs-top: length, abs-bottom: length) {
+        if active {
+            root.tooltip-owner = owner;
+            root.tooltip-title = title;
+            root.tooltip-body = body;
+            root.tooltip-anchor-cx = abs-cx - root.absolute-position.x;
+            root.tooltip-anchor-top-y = abs-top - root.absolute-position.y;
+            root.tooltip-anchor-bottom-y = abs-bottom - root.absolute-position.y;
+            root.tooltip-visible = true;
+        } else if root.tooltip-owner == owner {
+            root.tooltip-visible = false;
+        }
+    }
+
+    function open-param-modal(field-id: int, current-val: string) {
+        root.tooltip-visible = false;
+        root.edit-draft-text = current-val;
+        root.edit-field-id = field-id;
+    }
+
+    function apply-param-modal(val: string) {
+        if root.edit-field-id == 0 {
+            root.pairs-text = val;
+        } else if root.edit-field-id == 1 {
+            root.stack-text = val;
+        } else if root.edit-field-id == 2 {
+            root.max-hands-text = val;
+        } else if root.edit-field-id == 3 {
+            root.seed-text = val;
+        } else if root.edit-field-id == 4 {
+            root.sb-text = val;
+        } else if root.edit-field-id == 5 {
+            root.bb-text = val;
+        } else if root.edit-field-id == 6 {
+            root.hands-per-level-text = val;
+        }
+        root.edit-field-id = -1;
+    }
+
+    pure function mode-name(m: int) -> string {
+        if m == 0 { return "Dup 1v1"; }
+        if m == 1 { return "Gauntlet"; }
+        if m == 2 { return "Round Robin"; }
+        if m == 3 { return "Fixed-Stack Hands"; }
+        return "Sit-and-Go (2–9)";
+    }
+
+    pure function mode-description(m: int) -> string {
+        if m == 0 {
+            return "Heads-up 1v1 match. Each pair replays the exact same deck with seats swapped (2 matches/pair) to cancel card luck.";
+        }
+        if m == 1 {
+            return "Runs your candidate 1v1 against every selected opponent using duplicate seat-swapped deals to expose style-specific leaks.";
+        }
+        if m == 2 {
+            return "Every selected bot plays every other bot in duplicate 1v1 matches, ranked by win rate with fewer win hands as tiebreaker.";
+        }
+        if m == 3 {
+            return "Resets stacks before every hand and swaps seats on identical decks to isolate pure per-hand bb/100 edge.";
+        }
+        return "Single-table freezeout tournament for 2–9 selected bots playing until one winner takes all chips.";
+    }
+
+    pure function preset-name(p: int) -> string {
+        if p == 0 { return "HU 100BB (20h)"; }
+        if p == 1 { return "Deep 200BB"; }
+        if p == 2 { return "Short 12BB"; }
+        return "Custom";
+    }
+
+    pure function preset-description(p: int, sb: string, bb: string, hpl: string) -> string {
+        if p == 0 {
+            return "10,000 stack (100 BB), 1,000-hand cap. Blinds step up every 20 hands: 50/100 → 75/150 → 100/200 → 150/300 → 200/400 (clamped, no ante).";
+        }
+        if p == 1 {
+            return "20,000 stack (200 BB), 1,000-hand cap. Same 20-hand blind steps up to 200/400 for deeper postflop play.";
+        }
+        if p == 2 {
+            return "1,200 stack (12 BB), 500-hand cap. Fast 10-hand levels (50/100 → 100/200 → 200/400) for short-stack push/fold testing.";
+        }
+        if hpl == "0" {
+            return "Manual fixed blinds (" + sb + "/" + bb + ", no escalation) with your custom stack and max-hand cap.";
+        }
+        return "Manual blinds (" + sb + "/" + bb + "), doubling every " + hpl + " hands (1× → 2× → 4×, then clamped).";
+    }
 
     background: Theme.bg-room;
 
@@ -233,10 +747,11 @@ export component SimulationView inherits Rectangle {
                     padding: 14px;
                     spacing: 12px;
 
-                    ScrollView {
+                    left-scroll := ScrollView {
                         vertical-stretch: 1;
 
                         VerticalLayout {
+                            width: left-scroll.visible-width;
                             spacing: 12px;
                             padding-right: 6px;
 
@@ -255,18 +770,21 @@ export component SimulationView inherits Rectangle {
                                     spacing: 6px;
                                     ModeChip {
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
                                         label: "Dup 1v1";
                                         active: root.mode == 0;
                                         clicked => { root.select-mode(0); }
                                     }
                                     ModeChip {
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
                                         label: "Gauntlet";
                                         active: root.mode == 1;
                                         clicked => { root.select-mode(1); }
                                     }
                                     ModeChip {
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
                                         label: "Round Robin";
                                         active: root.mode == 2;
                                         clicked => { root.select-mode(2); }
@@ -277,12 +795,14 @@ export component SimulationView inherits Rectangle {
                                     spacing: 6px;
                                     ModeChip {
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
                                         label: "Fixed-Stack Hands";
                                         active: root.mode == 3;
                                         clicked => { root.select-mode(3); }
                                     }
                                     ModeChip {
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
                                         label: "Sit-and-Go (2–9)";
                                         active: root.mode == 4;
                                         clicked => { root.select-mode(4); }
@@ -305,12 +825,14 @@ export component SimulationView inherits Rectangle {
                                     spacing: 6px;
                                     ModeChip {
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
                                         label: "HU 100BB (20h)";
                                         active: root.preset == 0;
                                         clicked => { root.select-preset(0); }
                                     }
                                     ModeChip {
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
                                         label: "Deep 200BB";
                                         active: root.preset == 1;
                                         clicked => { root.select-preset(1); }
@@ -321,12 +843,14 @@ export component SimulationView inherits Rectangle {
                                     spacing: 6px;
                                     ModeChip {
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
                                         label: "Short 12BB";
                                         active: root.preset == 2;
                                         clicked => { root.select-preset(2); }
                                     }
                                     ModeChip {
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
                                         label: "Custom";
                                         active: root.preset == 3;
                                         clicked => { root.select-preset(3); }
@@ -334,68 +858,85 @@ export component SimulationView inherits Rectangle {
                                 }
                             }
 
-                            // Numeric parameters
+                            // Numeric parameters (click any field to open explanation + edit modal)
                             VerticalLayout {
                                 spacing: 8px;
-                                Text {
-                                    text: "PARAMETERS";
-                                    color: Theme.brass;
-                                    font-size: 10px;
-                                    font-weight: 700;
-                                    letter-spacing: 0.8px;
-                                }
-
                                 HorizontalLayout {
-                                    spacing: 8px;
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        spacing: 3px;
-                                        Text { text: root.mode == 3 ? "Hand Pairs" : (root.mode == 4 ? "Tournaments" : "Match Pairs"); color: Theme.text-muted; font-size: 11px; }
-                                        LineEdit { text <=> root.pairs-text; enabled: !root.running; }
+                                    alignment: space-between;
+                                    Text {
+                                        text: "PARAMETERS";
+                                        color: Theme.brass;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 0.8px;
+                                        vertical-alignment: center;
                                     }
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        spacing: 3px;
-                                        Text { text: "Starting Stack"; color: Theme.text-muted; font-size: 11px; }
-                                        LineEdit { text <=> root.stack-text; enabled: !root.running; }
+                                    Text {
+                                        text: "Click field to edit";
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                        vertical-alignment: center;
                                     }
                                 }
 
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    VerticalLayout {
+                                    ParamFieldCard {
                                         horizontal-stretch: 1;
-                                        spacing: 3px;
-                                        Text { text: "Max Hands Cap"; color: Theme.text-muted; font-size: 11px; }
-                                        LineEdit { text <=> root.max-hands-text; enabled: !root.running; }
+                                        label: root.mode == 3 ? "Hand Pairs" : (root.mode == 4 ? "Tournaments" : "Match Pairs");
+                                        value: root.pairs-text;
+                                        disabled: root.running;
+                                        clicked => { root.open-param-modal(0, root.pairs-text); }
                                     }
-                                    VerticalLayout {
+                                    ParamFieldCard {
                                         horizontal-stretch: 1;
-                                        spacing: 3px;
-                                        Text { text: "Base Seed"; color: Theme.text-muted; font-size: 11px; }
-                                        LineEdit { text <=> root.seed-text; enabled: !root.running; }
+                                        label: "Starting Stack";
+                                        value: root.stack-text;
+                                        disabled: root.running;
+                                        clicked => { root.open-param-modal(1, root.stack-text); }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    ParamFieldCard {
+                                        horizontal-stretch: 1;
+                                        label: "Max Hands Cap";
+                                        value: root.max-hands-text;
+                                        disabled: root.running;
+                                        clicked => { root.open-param-modal(2, root.max-hands-text); }
+                                    }
+                                    ParamFieldCard {
+                                        horizontal-stretch: 1;
+                                        label: "Base Seed";
+                                        value: root.seed-text;
+                                        disabled: root.running;
+                                        clicked => { root.open-param-modal(3, root.seed-text); }
                                     }
                                 }
 
                                 if root.preset == 3 : HorizontalLayout {
                                     spacing: 8px;
-                                    VerticalLayout {
+                                    ParamFieldCard {
                                         horizontal-stretch: 1;
-                                        spacing: 3px;
-                                        Text { text: "SB"; color: Theme.text-muted; font-size: 11px; }
-                                        LineEdit { text <=> root.sb-text; enabled: !root.running; }
+                                        label: "SB";
+                                        value: root.sb-text;
+                                        disabled: root.running;
+                                        clicked => { root.open-param-modal(4, root.sb-text); }
                                     }
-                                    VerticalLayout {
+                                    ParamFieldCard {
                                         horizontal-stretch: 1;
-                                        spacing: 3px;
-                                        Text { text: "BB"; color: Theme.text-muted; font-size: 11px; }
-                                        LineEdit { text <=> root.bb-text; enabled: !root.running; }
+                                        label: "BB";
+                                        value: root.bb-text;
+                                        disabled: root.running;
+                                        clicked => { root.open-param-modal(5, root.bb-text); }
                                     }
-                                    VerticalLayout {
+                                    ParamFieldCard {
                                         horizontal-stretch: 1;
-                                        spacing: 3px;
-                                        Text { text: "Hands/Lvl"; color: Theme.text-muted; font-size: 11px; }
-                                        LineEdit { text <=> root.hands-per-level-text; enabled: !root.running; }
+                                        label: "Hands/Lvl";
+                                        value: root.hands-per-level-text;
+                                        disabled: root.running;
+                                        clicked => { root.open-param-modal(6, root.hands-per-level-text); }
                                     }
                                 }
                             }
@@ -415,48 +956,35 @@ export component SimulationView inherits Rectangle {
                                     spacing: 6px;
                                     ModeChip {
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
                                         label: "5 s (Uploaded)";
                                         active: root.clock-mode == 1;
                                         clicked => { root.select-clock-mode(1); }
                                     }
                                     ModeChip {
                                         horizontal-stretch: 1;
+                                        min-width: 0px;
                                         label: "30 s (Remote)";
                                         active: root.clock-mode == 2;
                                         clicked => { root.select-clock-mode(2); }
                                     }
                                     ModeChip {
-                                        horizontal-stretch: 0.7;
+                                        horizontal-stretch: 0.65;
+                                        min-width: 0px;
                                         label: "Off";
                                         active: root.clock-mode == 0;
                                         clicked => { root.select-clock-mode(0); }
                                     }
                                 }
 
-                                Rectangle {
-                                    height: 28px;
-                                    border-radius: 6px;
-                                    background: root.measure-latency ? #11301f : Theme.surface-elevated;
-                                    border-width: 1px;
-                                    border-color: root.measure-latency ? Theme.accent : Theme.border-subtle;
-
-                                    Text {
-                                        text: root.measure-latency ? "✓ Measure per-decision latency (p50/p95/p99/max)" : "  Measure per-decision latency (disabled)";
-                                        color: root.measure-latency ? Theme.accent : Theme.text-muted;
-                                        font-size: 11px;
-                                        horizontal-alignment: left;
-                                        vertical-alignment: center;
-                                        x: 10px;
-                                        width: parent.width - 20px;
-                                    }
-
-                                    TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => {
-                                            UiAudio.button-clicked();
-                                            root.toggle-measure-latency();
-                                        }
-                                    }
+                                SimpleSwitchRow {
+                                    label: "Measure decision latency";
+                                    checked: root.measure-latency;
+                                    tip-owner: "switch-latency";
+                                    tip-title: "Measure Decision Latency";
+                                    tip-body: "Records per-turn bot think time to compute p95, p99, and max latency in milliseconds and check against the turn clock.";
+                                    toggled => { root.toggle-measure-latency(); }
+                                    hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
                                 }
                             }
 
@@ -522,6 +1050,7 @@ export component SimulationView inherits Rectangle {
 
                                         VerticalLayout {
                                             horizontal-stretch: 1;
+                                            min-width: 0px;
                                             alignment: center;
                                             spacing: 1px;
 
@@ -533,6 +1062,7 @@ export component SimulationView inherits Rectangle {
                                                     color: Theme.text-primary;
                                                     font-size: 12px;
                                                     font-weight: 600;
+                                                    overflow: elide;
                                                 }
                                                 if bot.is-external : Text {
                                                     text: "EXTERNAL";
@@ -660,9 +1190,10 @@ export component SimulationView inherits Rectangle {
                 }
             }
 
-            // RIGHT PANEL: KPI strip, warnings, results table & matrix
+            // RIGHT PANEL: active selection guide, KPI strip, warnings, results table & matrix
             Rectangle {
                 horizontal-stretch: 1;
+                min-width: 0px;
                 border-radius: 10px;
                 background: Theme.surface;
                 border-width: 1px;
@@ -672,14 +1203,149 @@ export component SimulationView inherits Rectangle {
                     padding: 16px;
                     spacing: 12px;
 
+                    // Active Selection Explanation Panel (Simulation Mode + Rules Preset)
+                    Rectangle {
+                        border-radius: 8px;
+                        background: #10151c;
+                        border-width: 1px;
+                        border-color: Theme.border-subtle;
+
+                        HorizontalLayout {
+                            padding: 12px;
+                            spacing: 14px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                preferred-width: 0px;
+                                spacing: 4px;
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    Text {
+                                        text: "MODE";
+                                        color: Theme.brass;
+                                        font-size: 9px;
+                                        font-weight: 700;
+                                        letter-spacing: 0.8px;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: "·  " + root.mode-name(root.mode);
+                                        color: Theme.text-primary;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                Text {
+                                    text: root.mode-description(root.mode);
+                                    color: Theme.text-secondary;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+
+                            Rectangle {
+                                width: 1px;
+                                background: Theme.border-subtle;
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                preferred-width: 0px;
+                                spacing: 4px;
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    Text {
+                                        text: "RULES";
+                                        color: Theme.brass;
+                                        font-size: 9px;
+                                        font-weight: 700;
+                                        letter-spacing: 0.8px;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: "·  " + root.preset-name(root.preset);
+                                        color: Theme.text-primary;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                Text {
+                                    text: root.preset-description(root.preset, root.sb-text, root.bb-text, root.hands-per-level-text);
+                                    color: Theme.text-secondary;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+
                     // KPI strip
                     HorizontalLayout {
                         spacing: 10px;
-                        KpiTile { horizontal-stretch: 1; label: "PAIRS / RUNS"; value: root.kpi-pairs; }
-                        KpiTile { horizontal-stretch: 1; label: "TOTAL HANDS"; value: root.kpi-hands; }
-                        KpiTile { horizontal-stretch: 1; label: "ELAPSED"; value: root.kpi-elapsed; }
-                        KpiTile { horizontal-stretch: 1; label: "AVG HANDS TO WIN"; value: root.kpi-best-avg-win; value-color: Theme.brass; }
-                        KpiTile { horizontal-stretch: 1; label: "PEAK p99 LATENCY"; value: root.kpi-peak-p99; value-color: root.kpi-warnings > 0 ? Theme.danger : Theme.accent; }
+                        KpiTile {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            label: "PAIRS / RUNS";
+                            value: root.kpi-pairs;
+                            tip-owner: "kpi-pairs";
+                            tip-title: "Pairs / Runs";
+                            tip-body: "Total duplicate pairs completed (each pair = 2 seat-swapped matches) or Sit-and-Go tournaments run.";
+                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                        }
+                        KpiTile {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            label: "TOTAL HANDS";
+                            value: root.kpi-hands;
+                            tip-owner: "kpi-hands";
+                            tip-title: "Total Hands";
+                            tip-body: "Cumulative poker hands dealt across every match in this simulation run.";
+                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                        }
+                        KpiTile {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            label: "ELAPSED";
+                            value: root.kpi-elapsed;
+                            tip-owner: "kpi-elapsed";
+                            tip-title: "Elapsed Time";
+                            tip-body: "Total wall-clock time spent running the simulation on the background worker thread.";
+                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                        }
+                        KpiTile {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            label: "AVG HANDS TO WIN";
+                            value: root.kpi-best-avg-win;
+                            value-color: Theme.brass;
+                            tip-owner: "kpi-win-hands";
+                            tip-title: "Best Avg Hands to Win";
+                            tip-body: "Lowest average number of hands needed to win a match among ranked rows. Fewer hands wins tournament tiebreakers.";
+                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                        }
+                        KpiTile {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            label: "PEAK p99 LATENCY";
+                            value: root.kpi-peak-p99;
+                            value-color: root.kpi-warnings > 0 ? Theme.danger : Theme.accent;
+                            tip-owner: "kpi-p99";
+                            tip-title: "Peak p99 Latency";
+                            tip-body: "Highest 99th-percentile per-decision think time observed across all bots. Turns red if above 25% of the active turn clock.";
+                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                        }
                     }
 
                     if root.warning-banner != "" : Rectangle {
@@ -726,10 +1392,11 @@ export component SimulationView inherits Rectangle {
                         }
                     }
 
-                    if root.has-results : ScrollView {
+                    if root.has-results : results-scroll := ScrollView {
                         vertical-stretch: 1;
 
                         VerticalLayout {
+                            width: results-scroll.visible-width;
                             spacing: 14px;
                             padding-right: 6px;
 
@@ -737,36 +1404,117 @@ export component SimulationView inherits Rectangle {
                             VerticalLayout {
                                 spacing: 4px;
 
-                                Text {
-                                    text: root.show-matrix ? "OVERALL STANDINGS" : "RESULTS BREAKDOWN";
-                                    color: Theme.brass;
-                                    font-size: 10px;
-                                    font-weight: 700;
-                                    letter-spacing: 0.8px;
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text {
+                                        text: root.show-matrix ? "OVERALL STANDINGS" : "RESULTS BREAKDOWN";
+                                        color: Theme.brass;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 0.8px;
+                                    }
+                                    Text {
+                                        text: "Hover metrics for details";
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                    }
                                 }
 
-                                // Header row
+                                // Header row (identical column widths/stretches & 1px transparent border to match data rows)
                                 Rectangle {
-                                    height: 30px;
+                                    height: 32px;
                                     border-radius: 6px;
                                     background: #10151c;
+                                    border-width: 1px;
+                                    border-color: transparent;
 
                                     HorizontalLayout {
                                         padding-left: 10px;
                                         padding-right: 10px;
-                                        spacing: 8px;
-                                        Text { width: 28px; text: "#"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
-                                        Text { horizontal-stretch: 1.5; text: "BOT / MATCHUP"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
-                                        Text { width: 108px; text: "WIN % (±95% CI)"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
-                                        Text { width: 62px; text: "SWEEP"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
-                                        Text { width: 68px; text: "WIN HANDS"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
-                                        Text { width: 84px; text: "bb/100"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
-                                        Text { horizontal-stretch: 1.1; text: "VPIP / PFR / AF"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
-                                        Text { horizontal-stretch: 1.1; text: "LATENCY (p95/p99/max)"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                        spacing: 6px;
+
+                                        MetricHeaderCell {
+                                            width: 26px;
+                                            label: "#";
+                                            align: center;
+                                            tip-owner: "hdr-rank";
+                                            tip-title: "Rank (#)";
+                                            tip-body: "Standing order sorted by highest Win %, using fewer Avg Hands to Win as tiebreaker.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+                                        MetricHeaderCell {
+                                            horizontal-stretch: 1.65;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
+                                            label: "BOT / MATCHUP";
+                                            align: left;
+                                            tip-owner: "hdr-matchup";
+                                            tip-title: "Bot / Matchup";
+                                            tip-body: "Bot or head-to-head matchup being evaluated, with total wins, losses, and draws shown beneath.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+                                        MetricHeaderCell {
+                                            width: 108px;
+                                            label: "WIN % (±95% CI)";
+                                            align: center;
+                                            tip-owner: "hdr-win";
+                                            tip-title: "Win % (±95% CI)";
+                                            tip-body: "Match win rate (draws count as 0.5) paired with the 95% confidence interval across duplicate pairs.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+                                        MetricHeaderCell {
+                                            width: 54px;
+                                            label: "SWEEP";
+                                            align: center;
+                                            tip-owner: "hdr-sweep";
+                                            tip-title: "Sweep %";
+                                            tip-body: "Percentage of duplicate pairs where the bot won both swapped-seat matches (2–0) on the same deck.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+                                        MetricHeaderCell {
+                                            width: 74px;
+                                            label: "WIN HANDS";
+                                            align: center;
+                                            tip-owner: "hdr-win-hands";
+                                            tip-title: "Avg Hands to Win";
+                                            tip-body: "Average number of hands played in won matches. Lower is faster and breaks ties when win counts match.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+                                        MetricHeaderCell {
+                                            width: 62px;
+                                            label: "bb/100";
+                                            align: center;
+                                            tip-owner: "hdr-bb100";
+                                            tip-title: "bb / 100 Hands";
+                                            tip-body: "Average net chip profit measured in starting big blinds per 100 hands played.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+                                        MetricHeaderCell {
+                                            horizontal-stretch: 1.05;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
+                                            label: "VPIP / PFR / AF";
+                                            align: center;
+                                            tip-owner: "hdr-hud";
+                                            tip-title: "VPIP / PFR / AF";
+                                            tip-body: "Voluntarily Put In Pot % (looseness) · Pre-Flop Raise % (preflop aggression) · Aggression Factor = (bets + raises) / calls.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+                                        MetricHeaderCell {
+                                            horizontal-stretch: 1.35;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
+                                            label: "LATENCY (p95/p99/max)";
+                                            align: center;
+                                            tip-owner: "hdr-latency";
+                                            tip-title: "Decision Latency (p95 / p99 / max)";
+                                            tip-body: "95th percentile, 99th percentile, and worst-case decision time per turn in ms. Highlights red if p99 > 25% of turn clock or any timeout occurs.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
                                     }
                                 }
 
-                                for row in root.results : Rectangle {
+                                for row[row-idx] in root.results : Rectangle {
                                     height: 46px;
                                     border-radius: 6px;
                                     background: row.has-warning ? #2b1818 : (row.rank == 1 ? #13261d : #12171e);
@@ -776,26 +1524,105 @@ export component SimulationView inherits Rectangle {
                                     HorizontalLayout {
                                         padding-left: 10px;
                                         padding-right: 10px;
-                                        spacing: 8px;
+                                        spacing: 6px;
 
-                                        Text { width: 28px; text: row.rank; color: row.rank == 1 ? Theme.brass : Theme.text-muted; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                        HoverMetricCell {
+                                            width: 26px;
+                                            primary-text: row.rank;
+                                            text-color: row.rank == 1 ? Theme.brass : Theme.text-muted;
+                                            text-size: 12px;
+                                            text-weight: 700;
+                                            tip-owner: "row-" + row-idx + "-rank";
+                                            tip-title: "Rank (#" + row.rank + ")";
+                                            tip-body: "Standing order sorted by highest Win %, using fewer Avg Hands to Win as tiebreaker.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+
                                         VerticalLayout {
-                                            horizontal-stretch: 1.5;
+                                            horizontal-stretch: 1.65;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
                                             alignment: center;
                                             Text { text: row.label; color: Theme.text-primary; font-size: 12px; font-weight: 600; overflow: elide; }
                                             Text { text: row.sub-label; color: Theme.text-muted; font-size: 10px; overflow: elide; }
                                         }
-                                        VerticalLayout {
+
+                                        HoverMetricCell {
                                             width: 108px;
-                                            alignment: center;
-                                            Text { text: row.win-rate; color: Theme.text-primary; font-size: 12px; font-weight: 700; }
-                                            Text { text: row.ci-label; color: Theme.text-muted; font-size: 10px; }
+                                            primary-text: row.win-rate;
+                                            secondary-text: row.ci-label;
+                                            text-color: Theme.text-primary;
+                                            text-size: 12px;
+                                            text-weight: 700;
+                                            tip-owner: "row-" + row-idx + "-win";
+                                            tip-title: "Win % (±95% CI)";
+                                            tip-body: "Match win rate (draws count as 0.5) paired with the 95% confidence interval across duplicate pairs.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
                                         }
-                                        Text { width: 62px; text: row.sweep-rate; color: Theme.text-secondary; font-size: 11px; vertical-alignment: center; }
-                                        Text { width: 68px; text: row.avg-hands-to-win; color: Theme.brass; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                                        Text { width: 84px; text: row.bb-per-100; color: Theme.text-secondary; font-size: 11px; vertical-alignment: center; }
-                                        Text { horizontal-stretch: 1.1; text: row.hud-summary; color: Theme.text-secondary; font-size: 11px; vertical-alignment: center; overflow: elide; }
-                                        Text { horizontal-stretch: 1.1; text: row.latency-summary; color: row.has-warning ? #fca5a5 : Theme.accent; font-size: 10px; vertical-alignment: center; overflow: elide; }
+
+                                        HoverMetricCell {
+                                            width: 54px;
+                                            primary-text: row.sweep-rate;
+                                            text-color: Theme.text-secondary;
+                                            text-size: 11px;
+                                            text-weight: 500;
+                                            tip-owner: "row-" + row-idx + "-sweep";
+                                            tip-title: "Sweep %";
+                                            tip-body: "Percentage of duplicate pairs where the bot won both swapped-seat matches (2–0) on the same deck.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+
+                                        HoverMetricCell {
+                                            width: 74px;
+                                            primary-text: row.avg-hands-to-win;
+                                            text-color: Theme.brass;
+                                            text-size: 12px;
+                                            text-weight: 600;
+                                            tip-owner: "row-" + row-idx + "-win-hands";
+                                            tip-title: "Avg Hands to Win";
+                                            tip-body: "Average number of hands played in won matches. Lower is faster and breaks ties when win counts match.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+
+                                        HoverMetricCell {
+                                            width: 62px;
+                                            primary-text: row.bb-per-100;
+                                            text-color: Theme.text-secondary;
+                                            text-size: 11px;
+                                            text-weight: 500;
+                                            tip-owner: "row-" + row-idx + "-bb100";
+                                            tip-title: "bb / 100 Hands";
+                                            tip-body: "Average net chip profit measured in starting big blinds per 100 hands played.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+
+                                        HoverMetricCell {
+                                            horizontal-stretch: 1.05;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
+                                            primary-text: row.hud-summary;
+                                            text-color: Theme.text-secondary;
+                                            text-size: 11px;
+                                            text-weight: 500;
+                                            tip-owner: "row-" + row-idx + "-hud";
+                                            tip-title: "VPIP / PFR / AF";
+                                            tip-body: "Voluntarily Put In Pot % (looseness) · Pre-Flop Raise % (preflop aggression) · Aggression Factor = (bets + raises) / calls.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
+
+                                        HoverMetricCell {
+                                            horizontal-stretch: 1.35;
+                                            min-width: 0px;
+                                            preferred-width: 0px;
+                                            primary-text: row.latency-summary;
+                                            text-color: row.has-warning ? #fca5a5 : Theme.accent;
+                                            text-size: 10px;
+                                            text-weight: 600;
+                                            tip-owner: "row-" + row-idx + "-latency";
+                                            tip-title: "Decision Latency (p95 / p99 / max)";
+                                            tip-body: "95th percentile, 99th percentile, and worst-case decision time per turn in ms. Highlights red if p99 > 25% of turn clock or any timeout occurs.";
+                                            hover-changed(a, o, t, b, cx, top, bot) => { root.handle-hover(a, o, t, b, cx, top, bot); }
+                                        }
                                     }
                                 }
                             }
@@ -832,5 +1659,90 @@ export component SimulationView inherits Rectangle {
                 }
             }
         }
+    }
+
+    // Floating hover tooltip overlay (top-level so never clipped by ScrollView, non-blocking)
+    if root.tooltip-visible && root.edit-field-id < 0 : Rectangle {
+        width: min(290px, root.width - 24px);
+        height: self.preferred-height;
+        x: max(12px, min(root.width - self.width - 12px, root.tooltip-anchor-cx - self.width / 2));
+        y: (root.tooltip-anchor-bottom-y + 6px + self.height <= root.height - 12px)
+            ? (root.tooltip-anchor-bottom-y + 6px)
+            : max(12px, root.tooltip-anchor-top-y - self.height - 6px);
+        border-radius: 8px;
+        background: #141b24;
+        border-width: 1px;
+        border-color: Theme.brass-muted;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #000000cc;
+
+        VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 9px;
+            padding-bottom: 9px;
+            spacing: 4px;
+
+            Text {
+                text: root.tooltip-title;
+                color: Theme.brass;
+                font-size: 11px;
+                font-weight: 700;
+            }
+
+            Text {
+                text: root.tooltip-body;
+                color: Theme.text-secondary;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // Click-to-edit modal popup for numeric parameters
+    if root.edit-field-id >= 0 : ParamEditModal {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        title: root.edit-field-id == 0
+                ? (root.mode == 3 ? "Hand Pairs" : (root.mode == 4 ? "Tournaments" : "Match Pairs"))
+            : root.edit-field-id == 1 ? "Starting Stack"
+            : root.edit-field-id == 2 ? "Max Hands Cap"
+            : root.edit-field-id == 3 ? "Base Seed"
+            : root.edit-field-id == 4 ? "Small Blind (SB)"
+            : root.edit-field-id == 5 ? "Big Blind (BB)"
+            : "Hands per Level";
+        constraint-badge: root.edit-field-id == 3 ? "Unsigned int"
+            : root.edit-field-id == 4 ? "0 ≤ SB ≤ BB"
+            : root.edit-field-id == 6 ? "0 = fixed blinds"
+            : "Positive int";
+        explanation: root.edit-field-id == 0
+                ? (root.mode == 3
+                    ? "Number of duplicate hand pairs. Each pair deals identical hole cards and board twice with swapped seats (2× hands total)."
+                    : (root.mode == 4
+                        ? "Number of full multi-player Sit-and-Go freezeout tournaments to simulate sequentially."
+                        : "Number of duplicate deal pairs per matchup. Each pair plays 2 matches with identical decks and swapped seats, reducing card variance."))
+            : root.edit-field-id == 1
+                ? "Starting chip count for every player at the start of each match (or each hand in Fixed-Stack mode). Example: 10,000 at 50/100 blinds = 100 BB."
+            : root.edit-field-id == 2
+                ? "Safety cap on hands per match to prevent infinite loops. If reached, the chip leader wins (or draw if stacks are equal)."
+            : root.edit-field-id == 3
+                ? "Deterministic master RNG seed. Keeping the same seed replays identical deck shuffles across bot versions for fair A/B testing."
+            : root.edit-field-id == 4
+                ? "Starting Small Blind posted before each hand (must satisfy 0 ≤ SB ≤ BB). Doubles at the next level when Hands/Lvl > 0."
+            : root.edit-field-id == 5
+                ? "Starting Big Blind posted before each hand (must be > 0). Also used as the denominator for bb/100 winrate calculations."
+            : "Number of hands played before blinds double (1× → 2× → 4×, then clamped). Set to 0 to keep blinds fixed for the entire match.";
+        quick-picks: root.edit-field-id == 0 ? ["10", "25", "50", "100"]
+            : root.edit-field-id == 1 ? ["1200", "5000", "10000", "20000"]
+            : root.edit-field-id == 2 ? ["250", "500", "1000", "2000"]
+            : root.edit-field-id == 3 ? ["42", "1337", "2026", "9999"]
+            : root.edit-field-id == 4 ? ["25", "50", "100", "200"]
+            : root.edit-field-id == 5 ? ["50", "100", "200", "400"]
+            : ["0", "10", "20", "40"];
+        draft-text <=> root.edit-draft-text;
+        apply(val) => { root.apply-param-modal(val); }
+        cancel => { root.edit-field-id = -1; }
     }
 }
