@@ -67,8 +67,9 @@ crates/poker-engine/src/
 │   ├── table.rs           # Multi-hand Sit-and-Go table (button, blinds, eliminations)
 │   └── view.rs            # Sanitized PlayerView & PublicSeatView (information hiding)
 ├── bot/
-│   └── mod.rs             # Lightweight sync Bot trait (implementations live in crates/poker-bots)
-└── sim.rs                 # Headless tournament/hand runner & basic result summary
+│   └── mod.rs             # Lightweight sync Bot trait (+ on_new_match, decide_with_budget)
+├── stats.rs               # Event-driven HUD stats (VPIP/PFR/AF/WTSD/W$SD) & latency percentiles
+└── sim.rs                 # Headless Sit-and-Go & duplicate-deal HU runners (separated RNG)
 ```
 
 > **Boundary rule**: All concrete bots, both heuristic and LLM/HTTP, live **outside** `poker-engine` in `crates/poker-bots` (see [bots-architecture.md](bots-architecture.md)). They interact with `poker-engine` through the exact same `PlayerView` → `PlayerAction` boundary as human players.
@@ -203,16 +204,32 @@ Consumers use these events without digging into engine internals:
 pub trait Bot: Send {
     fn name(&self) -> &str;
     fn decide(&mut self, view: &PlayerView, rng: &mut dyn RngCore) -> PlayerAction;
+
+    /// Called before each new match/mirror-match so stateful bots reset cleanly.
+    fn on_new_match(&mut self) {}
+
+    /// Optional time-budgeted decision hook for anytime/search bots.
+    /// Defaults to ignoring `budget` and calling `decide`.
+    fn decide_with_budget(
+        &mut self,
+        view: &PlayerView,
+        rng: &mut dyn RngCore,
+        _budget: Option<Duration>,
+    ) -> PlayerAction {
+        self.decide(view, rng)
+    }
 }
 ```
 
 - Synchronous and deterministic (seeded RNG passed in).
-- Basic bots in `crates/poker-bots/src/basic.rs` (e.g., `RandomBot`, `CallingStationBot`, `TightAggressiveBot`) serve both as immediate desktop opponents and as baselines for testing and simulation.
+- `poker-engine::Bot` + `PlayerView` serve as the **single canonical interface** for local play, headless simulations, and external/private bots (no local adapter layer required; see [external-bots-guide.md](external-bots-guide.md)).
+- Basic bots in `crates/poker-bots/src/basic.rs` and archetypes in `crates/poker-bots/src/archetypes.rs` are cataloged via `BotKind` (5 core baselines + 4 extended sparring partners).
 
-### 7.2 Headless Runner (`sim.rs`)
+### 7.2 Headless & Duplicate-Deal Runners (`sim.rs`, `stats.rs`)
 
-- Runs a full Sit-and-Go tournament (or batch of *N* tournaments) using a seed, a `TableConfig`, and a roster of `Box<dyn Bot>`.
-- Optionally accepts a `GameEvent` observer/callback so future analytics and plotting tools can collect hand-level metrics without modifying the runner.
+- Runs Sit-and-Go tournaments (`run_tournament`, `run_batch`) with **strictly separated** deck RNG and per-seat bot RNG so varying bot RNG usage never shifts card deals.
+- Supports deterministic deck injection (`HandState::start_with_deck`, `Table::start_hand_with_deck`, `generate_decks`) and a clamped `BlindSchedule::heads_up_100bb_20h()` preset (100 BB / 20 hands per level, `50/100` → `200/400`, no ante).
+- Provides duplicate-deal Heads-Up runners (`run_duplicate_pair`, `run_duplicate_match`, `run_duplicate_hands`, `run_duplicate_gauntlet`, `run_round_robin`) with seat-swapping, cancellation (`&AtomicBool`), progress callbacks, optional `DecisionTimeoutPolicy`, and event-driven HUD/latency metrics (`HandStatsTracker`, `HudStats`, `LatencySummary`).
 
 ---
 

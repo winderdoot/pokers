@@ -8,7 +8,8 @@ Guidelines for organizing Rust code in the Slint desktop frontend (`crates/poker
 
 ```text
 crates/poker-app/src/
-├── main.rs                    # Thin composition root (~30–50 lines)
+├── lib.rs                     # Exposes ExternalBotFactory & run_app(extra_bots)
+├── main.rs                    # 3-line public binary calling poker_app::run_app(vec![])
 ├── animations/                # Shared CardAnimation catalog & StageTimeline
 │   ├── mod.rs                 # CardAnimation trait, catalog(), easing helpers
 │   ├── timeline.rs            # Generic StageTimeline<T> for multi-stage UI sequences
@@ -26,6 +27,7 @@ crates/poker-app/src/
     ├── mod.rs
     ├── table_setup.rs         # Mirrors ui/table_setup.slint
     ├── active_table/          # Active Table controller, deal intro, showdown, payouts
+    ├── simulation.rs          # Mirrors ui/simulation.slint (duplicate-deal Lab & worker thread)
     ├── animation_viewer.rs    # Mirrors ui/animation_viewer.slint
     └── deck_viewer.rs         # Mirrors ui/deck_viewer.slint
 ```
