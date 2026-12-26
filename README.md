@@ -1,6 +1,6 @@
 # Poker Table Simulator
 
-A **pure-Rust** No-Limit Texas Hold'em desktop poker table simulator built with [Slint](https://slint.dev/), featuring 9 deterministic heuristic poker bots, live streaming **OpenRouter LLM** opponents with an interactive Thought Inspector, custom card/shuffle/showdown animations, and a built-in procedural audio mixer.
+A **pure-Rust** No-Limit Texas Hold'em desktop poker table simulator built with [Slint](https://slint.dev/), featuring 9 deterministic heuristic poker bots, live streaming **OpenRouter LLM** opponents with an interactive Thought Inspector, custom card/shuffle/showdown animations, and a built-in sample-based audio mixer.
 
 ---
 
@@ -20,11 +20,11 @@ A **pure-Rust** No-Limit Texas Hold'em desktop poker table simulator built with 
 
 ## Prerequisites
 
-1. **Rust Toolchain** (Rust 2024 edition / Rust 1.85+ recommended):
+1. **Rust Toolchain** (Rust 1.96 or newer, 2024 edition):
    - Install via [rustup.rs](https://rustup.rs/).
 2. **Platform Build Tools**:
    - **Windows**: Visual Studio Build Tools with *Desktop development with C++* (MSVC linker).
-   - **Linux**: Standard C compiler and audio/GUI dev packages (e.g., `libasound2-dev`, `pkg-config`, `libxkbcommon-dev`).
+   - **Linux**: Standard C compiler and audio/GUI dev packages (e.g., `libasound2-dev`, `pkg-config`, `libxkbcommon-dev`, `libfontconfig1-dev`).
    - **macOS**: Xcode Command Line Tools (`xcode-select --install`).
 3. **Optional — OpenRouter API Key** (only needed if you seat an **LLM Bot**):
    - Get a free key at [openrouter.ai](https://openrouter.ai/). Without a key, LLM seats automatically fall back to a local bot so tables never stall.
@@ -34,7 +34,7 @@ A **pure-Rust** No-Limit Texas Hold'em desktop poker table simulator built with 
 ## Quick Start
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/winderdoot/pokers.git
 cd pokers
 cargo run -p poker-app
 ```
@@ -85,6 +85,8 @@ crates/
 docs/               # Architecture decisions and requirements
 ```
 
+Headless bot-only simulation is currently a library API only (`run_tournament` and `run_batch` in `poker-engine`). It has no UI or command-line runner yet.
+
 Run tests and linter across the entire workspace:
 
 ```bash
@@ -94,7 +96,11 @@ cargo clippy --workspace --all-targets
 
 ---
 
-## Attribution & Licenses
+## License
+
+The source code is licensed under the [Apache License 2.0](LICENSE). The UI framework and audio assets keep their own licenses, listed below.
+
+## Third-Party Attribution
 
 ### UI Framework
 Built with **[Slint](https://slint.dev/)** under the Slint Royalty-Free License (see the `AboutSlint` badge on the Launcher screen).

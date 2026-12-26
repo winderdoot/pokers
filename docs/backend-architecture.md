@@ -66,13 +66,12 @@ crates/poker-engine/src/
 │   ├── hand.rs            # Single-hand state machine (streets, betting rounds, showdown)
 │   ├── table.rs           # Multi-hand Sit-and-Go table (button, blinds, eliminations)
 │   └── view.rs            # Sanitized PlayerView & PublicSeatView (information hiding)
-├── bot/                   # Lightweight sync Bot trait & built-in bots (no HTTP/LLM)
-│   ├── mod.rs             # Bot trait & BotContext
-│   └── basic.rs           # Simple built-in bots (Random, CallingStation, TightAggressive)
+├── bot/
+│   └── mod.rs             # Lightweight sync Bot trait (implementations live in crates/poker-bots)
 └── sim.rs                 # Headless tournament/hand runner & basic result summary
 ```
 
-> **Boundary rule**: LLM/HTTP bots require async/network crates (`reqwest`, `tokio`, API key handling) and therefore live **outside** `poker-engine` (e.g., in `crates/poker-app` or a future `crates/poker-bots` crate). They interact with `poker-engine` through the exact same `PlayerView` → `PlayerAction` boundary as human players.
+> **Boundary rule**: All concrete bots, both heuristic and LLM/HTTP, live **outside** `poker-engine` in `crates/poker-bots` (see [bots-architecture.md](bots-architecture.md)). They interact with `poker-engine` through the exact same `PlayerView` → `PlayerAction` boundary as human players.
 
 ---
 
@@ -201,14 +200,14 @@ Consumers use these events without digging into engine internals:
 ### 7.1 `Bot` Trait
 
 ```rust
-pub trait Bot {
+pub trait Bot: Send {
     fn name(&self) -> &str;
     fn decide(&mut self, view: &PlayerView, rng: &mut dyn RngCore) -> PlayerAction;
 }
 ```
 
 - Synchronous and deterministic (seeded RNG passed in).
-- Initial built-in bots in `bot/basic.rs` (e.g., `RandomBot`, `CallingStationBot`, `TightAggressiveBot`) serve both as immediate desktop opponents and as baselines for testing and simulation.
+- Basic bots in `crates/poker-bots/src/basic.rs` (e.g., `RandomBot`, `CallingStationBot`, `TightAggressiveBot`) serve both as immediate desktop opponents and as baselines for testing and simulation.
 
 ### 7.2 Headless Runner (`sim.rs`)
 

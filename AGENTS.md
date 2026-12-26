@@ -21,10 +21,11 @@ This project is organized as a **Cargo workspace**:
 
 - `Cargo.toml` — Workspace root.
 - `crates/poker-engine/` — Pure-Rust poker engine: cards, hand evaluation, table/betting rules, `Bot` trait, simulation runner, and statistics. Must not depend on Slint or UI types.
+- `crates/poker-bots/` — Heuristic bots and the OpenRouter LLM client. Must not depend on Slint or UI types.
 - `crates/poker-app/` — Slint desktop frontend (`build.rs`, `.slint` UI definitions, and app wiring).
 - `docs/` — Requirements, architecture notes, and design specifications. Read relevant docs here before implementing new features.
 
-*(Additional crates such as `crates/poker-bots` or `crates/poker-sim` may be split out later if LLM/network dependencies or headless CLI tooling grow large.)*
+*(A `crates/poker-sim` crate may be split out later if headless CLI tooling grows large.)*
 
 ## Agent Guidelines
 

@@ -324,9 +324,7 @@ impl ActiveTableState {
         for status in &mut self.seat_statuses {
             status.clear();
         }
-        for outcome in &mut self.seat_net_outcomes {
-            *outcome = None;
-        }
+        self.seat_net_outcomes.fill(None);
         self.hand_awards.clear();
         self.hand_showdowns.clear();
         self.selected_pot = None;
