@@ -262,29 +262,27 @@ where
 
 /// Runs a batch of `count` seeded Sit-and-Go tournaments (`base_seed..base_seed + count`)
 /// and aggregates win counts and average finish placements per seat.
+///
+/// `cancel` is checked before each tournament. The returned flag is `true` if the batch stopped
+/// early, in which case the summary covers only the tournaments that completed.
 pub fn run_batch<V, C, B>(
     base_seed: u64,
     count: usize,
     mut make_config: C,
     mut make_bots: B,
-) -> Result<SimulationSummary, EngineError>
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(SimProgress),
+) -> Result<(SimulationSummary, bool), EngineError>
 where
     V: Variant,
     C: FnMut(usize) -> TableConfig<V>,
     B: FnMut(usize) -> Vec<Box<dyn Bot>>,
 {
-    if count == 0 {
-        return Ok(SimulationSummary {
-            tournaments_run: 0,
-            total_hands: 0,
-            wins_by_seat: Vec::new(),
-            average_finish_by_seat: Vec::new(),
-        });
-    }
-
     let mut wins_by_seat: Vec<usize> = Vec::new();
     let mut finish_sum_by_seat: Vec<usize> = Vec::new();
     let mut total_hands = 0u64;
+    let mut completed = 0usize;
+    let mut cancelled = false;
 
     for i in 0..count {
         let config = make_config(i);
@@ -292,6 +290,11 @@ where
         if wins_by_seat.is_empty() {
             wins_by_seat.resize(seat_count, 0);
             finish_sum_by_seat.resize(seat_count, 0);
+        }
+        // Checked after sizing the per-seat vectors so they are valid even if nothing ran.
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
         }
 
         let mut bots = make_bots(i);
@@ -301,19 +304,28 @@ where
         for standing in &result.standings {
             finish_sum_by_seat[standing.seat] += standing.finish_place;
         }
+        completed += 1;
+        on_progress(SimProgress {
+            completed,
+            total: count,
+            hands_played: total_hands,
+        });
     }
 
     let average_finish_by_seat = finish_sum_by_seat
         .into_iter()
-        .map(|sum| sum as f64 / count as f64)
+        .map(|sum| sum as f64 / completed.max(1) as f64)
         .collect();
 
-    Ok(SimulationSummary {
-        tournaments_run: count,
-        total_hands,
-        wins_by_seat,
-        average_finish_by_seat,
-    })
+    Ok((
+        SimulationSummary {
+            tournaments_run: completed,
+            total_hands,
+            wins_by_seat,
+            average_finish_by_seat,
+        },
+        cancelled,
+    ))
 }
 
 fn play_single_hu_freezeout(
@@ -1190,12 +1202,47 @@ mod tests {
 
     #[test]
     fn batch_simulation_aggregates_wins_and_placements() {
-        let summary = run_batch(1000, 50, |_| six_max_config(), |_| six_max_bots())
-            .expect("batch run");
+        let (summary, cancelled) = run_batch(
+            1000,
+            50,
+            |_| six_max_config(),
+            |_| six_max_bots(),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .expect("batch run");
 
+        assert!(!cancelled);
         assert_eq!(summary.tournaments_run, 50);
         assert!(summary.total_hands >= 50);
         assert_eq!(summary.wins_by_seat.iter().sum::<usize>(), 50);
+        let mean_avg_finish: f64 = summary.average_finish_by_seat.iter().sum::<f64>() / 6.0;
+        assert!((mean_avg_finish - 3.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cancelled_batch_reports_only_completed_tournaments() {
+        let cancel = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let (summary, cancelled) = run_batch(
+            1000,
+            50,
+            |_| six_max_config(),
+            |_| six_max_bots(),
+            &cancel,
+            |p| {
+                seen.push((p.completed, p.total));
+                if p.completed == 3 {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            },
+        )
+        .expect("batch run");
+
+        assert!(cancelled);
+        assert_eq!(seen, vec![(1, 50), (2, 50), (3, 50)]);
+        assert_eq!(summary.tournaments_run, 3);
+        assert_eq!(summary.wins_by_seat.iter().sum::<usize>(), 3);
         let mean_avg_finish: f64 = summary.average_finish_by_seat.iter().sum::<f64>() / 6.0;
         assert!((mean_avg_finish - 3.5).abs() < 1e-9);
     }

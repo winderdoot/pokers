@@ -1161,6 +1161,11 @@ impl SimulationController {
                 let cancel = Arc::new(AtomicBool::new(false));
                 let cancel_worker = cancel.clone();
                 let started_at = Instant::now();
+                let unit = if mode == SimMode::SitAndGo {
+                    "tournaments"
+                } else {
+                    "pairs"
+                };
 
                 std::thread::spawn(move || {
                     let cfg = DuplicateMatchConfig {
@@ -1228,8 +1233,8 @@ impl SimulationController {
                         let elapsed = started.elapsed().as_secs_f64();
                         ui.set_sim_progress(frac);
                         ui.set_sim_progress_label(SharedString::from(format!(
-                            "{} / {} pairs · {} hands · {:.1}s",
-                            p.completed, p.total, p.hands_played, elapsed
+                            "{} / {} {} · {} hands · {:.1}s",
+                            p.completed, p.total, unit, p.hands_played, elapsed
                         )));
                     }
 
@@ -1503,7 +1508,7 @@ fn run_worker(
         SimMode::SitAndGo => {
             let names: Vec<String> = opp_srcs.iter().map(|s| s.name().to_string()).collect();
             let seat_count = names.len();
-            let summary = run_batch(
+            let (summary, cancelled) = run_batch(
                 params.base_seed,
                 params.pairs,
                 |_| TableConfig {
@@ -1513,6 +1518,8 @@ fn run_worker(
                     blind_schedule: cfg.blind_schedule.clone(),
                 },
                 |_| opp_srcs.iter().map(|s| (s.factory())()).collect(),
+                cancel,
+                &mut on_progress,
             )
             .map_err(|e| e.to_string())?;
 
@@ -1557,7 +1564,7 @@ fn run_worker(
                 total_pairs: summary.tournaments_run,
                 total_hands: summary.total_hands,
                 elapsed: started.elapsed(),
-                cancelled: false,
+                cancelled,
                 rows,
                 matrix_headers: Vec::new(),
                 matrix_rows: Vec::new(),
@@ -1570,6 +1577,36 @@ fn run_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sit_and_go_cancelled_before_first_tournament_returns_empty_report() {
+        let st = SimulationState::new(Vec::new());
+        let params = ParsedSimParams {
+            pairs: 100,
+            starting_stack: 1_000,
+            max_hands: 1_000,
+            base_seed: 1,
+            sb: 50,
+            bb: 100,
+            hands_per_level: 20,
+        };
+        let report = run_worker(
+            SimMode::SitAndGo,
+            ClockMode::Off,
+            None,
+            DuplicateMatchConfig::default(),
+            params,
+            st.bots[0].clone(),
+            st.bots[..3].to_vec(),
+            &AtomicBool::new(true),
+            |_| {},
+        )
+        .expect("cancelled run still yields a report");
+
+        assert!(report.cancelled);
+        assert_eq!(report.total_pairs, 0);
+        assert_eq!(report.rows.len(), 3);
+    }
 
     #[test]
     fn default_state_selects_core_five_baselines() {
