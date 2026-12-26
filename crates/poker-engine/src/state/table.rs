@@ -2,6 +2,7 @@
 
 use rand::Rng;
 
+use crate::cards::Deck;
 use crate::rules::{BlindSchedule, ForcedBets, Variant};
 use crate::state::SeatId;
 use crate::state::action::{EngineError, LegalActions, PlayerAction};
@@ -134,6 +135,17 @@ impl<V: Variant> Table<V> {
 
     /// Starts the next hand, rotating the dealer button and advancing blinds per the schedule.
     pub fn start_hand<R: Rng + ?Sized>(&mut self, rng: &mut R) -> Result<Vec<GameEvent>, EngineError> {
+        let mut deck = self.variant.build_deck();
+        deck.shuffle(rng);
+        self.start_hand_with_deck(deck)
+    }
+
+    /// Starts the next hand using a caller-supplied pre-shuffled [`Deck`].
+    ///
+    /// Rotating the dealer button and advancing blinds follow the exact same rules
+    /// as [`Self::start_hand`], making this ideal for duplicate-deal simulations and
+    /// deterministic edge-case tests.
+    pub fn start_hand_with_deck(&mut self, deck: Deck) -> Result<Vec<GameEvent>, EngineError> {
         if self.winner.is_some() {
             return Err(EngineError::TournamentFinished);
         }
@@ -169,13 +181,13 @@ impl<V: Variant> Table<V> {
         self.dealer = active_seats[dealer_pos].0;
 
         let blinds = self.blind_schedule.forced_bets_for_hand(self.hand_number);
-        let (hand, mut events) = HandState::start(
+        let (hand, mut events) = HandState::start_with_deck(
             self.hand_number,
             &self.variant,
             &active_seats,
             dealer_pos,
             blinds,
-            rng,
+            deck,
         );
 
         let finished_immediately = hand.is_finished();
@@ -642,5 +654,289 @@ mod tests {
             assert_ne!(table.dealer(), 0);
             assert!(table.seats()[table.dealer()].stack > 0);
         }
+    }
+
+    fn build_rigged_deck(deal_order: &[&str]) -> Deck {
+        use crate::cards::Card;
+        let top: Vec<Card> = deal_order
+            .iter()
+            .map(|s| s.parse::<Card>().expect("valid card"))
+            .collect();
+        let mut rest: Vec<Card> = Deck::standard_52()
+            .deal_n(52)
+            .expect("full deck")
+            .into_iter()
+            .filter(|c| !top.contains(c))
+            .collect();
+        // Deck::deal pops from the back, so append `top` reversed.
+        for card in top.into_iter().rev() {
+            rest.push(card);
+        }
+        Deck::from_cards(rest)
+    }
+
+    #[test]
+    fn hu_short_all_in_does_not_reopen_raising_and_returns_excess() {
+        let mut rng = StdRng::seed_from_u64(11);
+        let mut table = make_table(&["Alice", "Bob"], 1000, 10, 20);
+        table.seats[1].stack = 130;
+
+        table.start_hand(&mut rng).expect("start");
+        // Alice (BTN/SB) raises to 100 (+80 full raise -> min_raise_increment = 80).
+        table.apply_action(0, PlayerAction::Raise(100)).expect("raise 100");
+        // Bob (BB) shoves all-in to 130 (+30 short raise < 80).
+        table.apply_action(1, PlayerAction::Raise(130)).expect("short shove");
+
+        let alice_legal = table.legal_actions(0).expect("alice legal");
+        assert!(alice_legal.can_fold);
+        assert_eq!(alice_legal.call_amount, Some(30));
+        assert_eq!(alice_legal.raise_range, None);
+        assert!(matches!(
+            table.apply_action(0, PlayerAction::Raise(210)),
+            Err(EngineError::IllegalAction { .. })
+        ));
+
+        table.apply_action(0, PlayerAction::Call).expect("call");
+        assert_eq!(total_chips(&table), 1130);
+    }
+
+    #[test]
+    fn hu_postflop_sub_bb_all_in_keeps_bb_min_raise_increment() {
+        let mut rng = StdRng::seed_from_u64(12);
+        let mut table = make_table(&["Alice", "Bob"], 1000, 50, 100);
+        table.seats[1].stack = 130;
+
+        table.start_hand(&mut rng).expect("start");
+        table.apply_action(0, PlayerAction::Call).expect("limp");
+        table.apply_action(1, PlayerAction::Check).expect("bb check");
+
+        // Flop: Bob acts first and bets his remaining 30 (< BB of 100).
+        assert_eq!(table.phase(), TablePhase::AwaitingAction(1));
+        table.apply_action(1, PlayerAction::Bet(30)).expect("sub-bb shove");
+
+        // Bob is all-in so Alice cannot raise him (no other player can act).
+        let alice_legal = table.legal_actions(0).expect("alice legal");
+        assert_eq!(alice_legal.call_amount, Some(30));
+        assert_eq!(alice_legal.raise_range, None);
+
+        // Verify the same sub-BB bet rule with a 3rd active player: min raise must be 30 + BB (130).
+        let mut t3 = make_table(&["A", "B", "C"], 1000, 50, 100);
+        t3.seats[1].stack = 130;
+        t3.start_hand(&mut rng).expect("start 3p");
+        t3.apply_action(0, PlayerAction::Call).expect("a call");
+        t3.apply_action(1, PlayerAction::Call).expect("b call");
+        t3.apply_action(2, PlayerAction::Check).expect("c check");
+        t3.apply_action(1, PlayerAction::Bet(30)).expect("b sub-bb shove");
+        let c_legal = t3.legal_actions(2).expect("c legal");
+        assert_eq!(c_legal.raise_range, Some(crate::state::BetRange::new(130, 900)));
+        assert!(matches!(
+            t3.apply_action(2, PlayerAction::Raise(60)),
+            Err(EngineError::IllegalAction { .. })
+        ));
+    }
+
+    #[test]
+    fn hu_min_raise_rules_open_reraise_bb_option_and_clamp() {
+        let mut rng = StdRng::seed_from_u64(13);
+        let mut table = make_table(&["Alice", "Bob"], 1000, 50, 100);
+
+        table.start_hand(&mut rng).expect("hand 1");
+        let open_legal = table.legal_actions(0).expect("open legal");
+        assert_eq!(open_legal.raise_range, Some(crate::state::BetRange::new(200, 1000)));
+        assert!(matches!(
+            table.apply_action(0, PlayerAction::Raise(150)),
+            Err(EngineError::IllegalAction { .. })
+        ));
+
+        // Open to 250 (+150 increment) -> Bob's min 3-bet is 250 + 150 = 400.
+        table.apply_action(0, PlayerAction::Raise(250)).expect("open 250");
+        let reraise_legal = table.legal_actions(1).expect("reraise legal");
+        assert_eq!(reraise_legal.raise_range, Some(crate::state::BetRange::new(400, 1000)));
+        assert!(matches!(
+            table.apply_action(1, PlayerAction::Raise(350)),
+            Err(EngineError::IllegalAction { .. })
+        ));
+        table.apply_action(1, PlayerAction::Fold).expect("fold");
+
+        // Hand 2: dealer rotates to Bob (seat 1). Bob limps -> Alice (BB) gets check/min-raise option.
+        table.start_hand(&mut rng).expect("hand 2");
+        assert_eq!(table.dealer(), 1);
+        table.apply_action(1, PlayerAction::Call).expect("limp");
+        let bb_legal = table.legal_actions(0).expect("bb option");
+        assert!(bb_legal.can_check);
+        assert!(!bb_legal.can_fold);
+        assert_eq!(bb_legal.raise_range, Some(crate::state::BetRange::new(200, 1100)));
+
+        // Postflop min-bet is 1 BB (100).
+        table.apply_action(0, PlayerAction::Check).expect("bb check");
+        let flop_legal = table.legal_actions(0).expect("flop legal");
+        assert_eq!(flop_legal.bet_range, Some(crate::state::BetRange::new(100, 1000)));
+        assert!(matches!(
+            table.apply_action(0, PlayerAction::Bet(50)),
+            Err(EngineError::IllegalAction { .. })
+        ));
+
+        // Clamped short raise: Bob has 220 total remaining against raise to 200 (min_full = 300 > 220).
+        let mut clamp_t = make_table(&["Alice", "Bob"], 1000, 50, 100);
+        clamp_t.seats[1].stack = 220;
+        clamp_t.start_hand(&mut rng).expect("clamp start");
+        clamp_t.apply_action(0, PlayerAction::Raise(200)).expect("open 200");
+        let clamped_legal = clamp_t.legal_actions(1).expect("clamped legal");
+        assert_eq!(clamped_legal.raise_range, Some(crate::state::BetRange::new(220, 220)));
+    }
+
+    #[test]
+    fn hu_split_pot_and_short_all_in_excess_conserve_chips() {
+        // Board is a Royal Flush in hearts so both players always chop.
+        let deck = build_rigged_deck(&[
+            "2c", "3d", // Bob (BB, dealt first)
+            "4c", "5d", // Alice (SB/BTN, dealt second)
+            "Th", "Jh", "Qh", "Kh", "Ah",
+        ]);
+        let mut table = make_table(&["Alice", "Bob"], 1000, 50, 100);
+        table.seats[1].stack = 130;
+
+        table.start_hand_with_deck(deck).expect("rigged start");
+        table.apply_action(0, PlayerAction::Raise(400)).expect("alice raise 400");
+        table.apply_action(1, PlayerAction::Call).expect("bob call all-in 130");
+
+        // Bob gets half of 260 main pot (130); Alice gets half (130) + uncalled excess (270) = 1000.
+        assert_eq!(table.seats()[0].stack, 1000);
+        assert_eq!(table.seats()[1].stack, 130);
+        assert_eq!(total_chips(&table), 1130);
+    }
+
+    #[test]
+    fn three_player_odd_chip_split_awards_clockwise_from_button() {
+        // Seat 0 = BTN, Seat 1 = SB (posts 15 and folds -> odd dead money!), Seat 2 = BB (30).
+        let deck = build_rigged_deck(&[
+            "2c", "3d", // Seat 1 (SB)
+            "4c", "5d", // Seat 2 (BB)
+            "6c", "7d", // Seat 0 (BTN)
+            "Th", "Jh", "Qh", "Kh", "Ah",
+        ]);
+        let mut table = make_table(&["BTN", "SB", "BB"], 500, 15, 30);
+        table.start_hand_with_deck(deck).expect("start");
+        table.apply_action(0, PlayerAction::Call).expect("btn call 30");
+        table.apply_action(1, PlayerAction::Fold).expect("sb fold leaving 15");
+        table.apply_action(2, PlayerAction::Check).expect("bb check");
+        for _ in 0..3 {
+            table.apply_action(2, PlayerAction::Check).expect("bb check");
+            table.apply_action(0, PlayerAction::Check).expect("btn check");
+        }
+
+        // Pot = 30 + 15 + 30 = 75 -> split between Seat 2 and Seat 0: Seat 2 is earlier clockwise
+        // from left of BTN (seat 0), so Seat 2 gets 38 (+8 net) and Seat 0 gets 37 (+7 net).
+        assert_eq!(table.seats()[2].stack, 508);
+        assert_eq!(table.seats()[0].stack, 507);
+        assert_eq!(table.seats()[1].stack, 485);
+        assert_eq!(total_chips(&table), 1500);
+    }
+
+    #[test]
+    fn hu_stack_smaller_than_big_blind_variants() {
+        let mut rng = StdRng::seed_from_u64(42);
+
+        // 1. SB stack < BB (15 vs 10/20): SB posts 10 (5 left), can only call 5 or fold.
+        let mut t1 = make_table(&["SB", "BB"], 1000, 10, 20);
+        t1.seats[0].stack = 15;
+        t1.start_hand(&mut rng).expect("t1 start");
+        let l1 = t1.legal_actions(0).expect("sb legal");
+        assert_eq!(l1.call_amount, Some(5));
+        assert_eq!(l1.raise_range, None);
+        t1.apply_action(0, PlayerAction::Call).expect("sb calls all-in");
+        assert_eq!(total_chips(&t1), 1015);
+
+        // 2. BB stack between SB and BB (12 vs 10/20): SB must call 2 or fold, cannot raise.
+        let mut t2 = make_table(&["SB", "BB"], 1000, 10, 20);
+        t2.seats[1].stack = 12;
+        t2.start_hand(&mut rng).expect("t2 start");
+        let l2 = t2.legal_actions(0).expect("sb legal");
+        assert_eq!(l2.call_amount, Some(2));
+        assert_eq!(l2.raise_range, None);
+        t2.apply_action(0, PlayerAction::Call).expect("sb calls 2");
+        assert_eq!(total_chips(&t2), 1012);
+
+        // 3. BB stack <= SB (5 vs 10/20): immediate runout & uncalled excess returned.
+        let mut t3 = make_table(&["SB", "BB"], 1000, 10, 20);
+        t3.seats[1].stack = 5;
+        let evs = t3.start_hand(&mut rng).expect("t3 start");
+        assert!(evs.iter().any(|e| matches!(e, GameEvent::HandEnded { hand_number: 1 })));
+        assert_eq!(total_chips(&t3), 1005);
+
+        // 4a. Both stacks < BB (SB=12, BB=15 vs 10/20): SB still has 2 left to call or fold.
+        let mut t4a = make_table(&["SB", "BB"], 15, 10, 20);
+        t4a.seats[0].stack = 12;
+        t4a.start_hand(&mut rng).expect("t4a start");
+        let l4a = t4a.legal_actions(0).expect("sb legal with 2 left");
+        assert_eq!(l4a.call_amount, Some(2));
+        assert_eq!(l4a.raise_range, None);
+        t4a.apply_action(0, PlayerAction::Call).expect("sb calls final 2");
+        assert_eq!(total_chips(&t4a), 27);
+
+        // 4b. SB <= SB blind and BB < BB blind (SB=9, BB=15 vs 10/20): immediate runout on start_hand.
+        let mut t4b = make_table(&["SB", "BB"], 15, 10, 20);
+        t4b.seats[0].stack = 9;
+        let evs4b = t4b.start_hand(&mut rng).expect("t4b start");
+        assert!(evs4b.iter().any(|e| matches!(e, GameEvent::HandEnded { hand_number: 1 })));
+        assert_eq!(total_chips(&t4b), 24);
+
+        // 5a. Short stack < ante + BB (BB=12 with blinds 10/20, ante 5): ante (5) + BB (7 all-in).
+        // Because BB's street bet (7) <= SB (10), hand runs out immediately; check BlindPosted event.
+        let mut t5 = Table::new(TableConfig {
+            variant: TexasHoldem::no_limit(),
+            player_names: vec!["SB".into(), "BB".into()],
+            starting_stack: 1000,
+            blind_schedule: BlindSchedule::fixed(ForcedBets::with_ante(10, 20, 5)),
+        })
+        .expect("t5 table");
+        t5.seats[1].stack = 12;
+        let evs5 = t5.start_hand(&mut rng).expect("t5 start");
+        assert!(evs5.contains(&GameEvent::BlindPosted {
+            seat: 1,
+            amount: 5,
+            kind: BlindKind::Ante,
+            is_all_in: false,
+        }));
+        assert!(evs5.contains(&GameEvent::BlindPosted {
+            seat: 1,
+            amount: 7,
+            kind: BlindKind::BigBlind,
+            is_all_in: true,
+        }));
+        assert_eq!(total_chips(&t5), 1012);
+
+        // 5b. BB=18 with blinds 10/20, ante 5: posts 5 ante + 13 BB (hand stays preflop -> committed_this_street == 13).
+        let mut t5b = Table::new(TableConfig {
+            variant: TexasHoldem::no_limit(),
+            player_names: vec!["SB".into(), "BB".into()],
+            starting_stack: 1000,
+            blind_schedule: BlindSchedule::fixed(ForcedBets::with_ante(10, 20, 5)),
+        })
+        .expect("t5b table");
+        t5b.seats[1].stack = 18;
+        t5b.start_hand(&mut rng).expect("t5b start");
+        let bb_view = t5b.player_view(1);
+        assert_eq!(bb_view.seats[1].committed_this_hand, 18);
+        assert_eq!(bb_view.seats[1].committed_this_street, 13);
+        assert_eq!(t5b.legal_actions(0).expect("sb legal").call_amount, Some(3));
+        assert_eq!(total_chips(&t5b), 1018);
+    }
+
+    #[test]
+    fn duplicate_deck_replays_identical_hole_cards_and_board_across_swapped_seats() {
+        let mut deck_rng = StdRng::seed_from_u64(777);
+        let mut deck = TexasHoldem::no_limit().build_deck();
+        deck.shuffle(&mut deck_rng);
+
+        let mut ta = make_table(&["A", "B"], 1000, 50, 100);
+        ta.start_hand_with_deck(deck.clone()).expect("ta");
+        let a_hole_0 = ta.player_view(0).hole_cards;
+        let a_hole_1 = ta.player_view(1).hole_cards;
+
+        let mut tb = make_table(&["B", "A"], 1000, 50, 100);
+        tb.start_hand_with_deck(deck).expect("tb");
+        assert_eq!(tb.player_view(0).hole_cards, a_hole_0);
+        assert_eq!(tb.player_view(1).hole_cards, a_hole_1);
     }
 }
