@@ -9,7 +9,9 @@ use rand::rngs::StdRng;
 use crate::bot::Bot;
 use crate::cards::Deck;
 use crate::rules::{BlindSchedule, TexasHoldem, Variant};
-use crate::state::{EngineError, GameEvent, PlayerAction, SeatId, Table, TableConfig, TablePhase};
+use crate::state::{
+    EngineError, GameEvent, PlayerAction, PlayerView, SeatId, Table, TableConfig, TablePhase,
+};
 use crate::stats::{HandStatsTracker, HudStats, LatencySummary};
 
 /// Final placement and stack for a single seat in a completed tournament.
@@ -328,6 +330,15 @@ where
     ))
 }
 
+/// Action played on behalf of a bot that overran its time budget: check if free, else fold.
+fn timeout_fallback(view: &PlayerView) -> PlayerAction {
+    if view.legal_actions.is_some_and(|l| l.can_check) {
+        PlayerAction::Check
+    } else {
+        PlayerAction::Fold
+    }
+}
+
 fn play_single_hu_freezeout(
     config: &DuplicateMatchConfig,
     bot_0: &mut dyn Bot,
@@ -431,7 +442,6 @@ fn play_single_hu_freezeout(
             }
             TablePhase::AwaitingAction(seat) => {
                 let view = table.player_view(seat);
-                let legal = view.legal_actions;
                 let t0 = if measure { Some(Instant::now()) } else { None };
                 let mut action = if seat == 0 {
                     bot_0.decide_with_budget(&view, &mut bot_rngs[0], limit)
@@ -467,12 +477,7 @@ fn play_single_hu_freezeout(
                                     max_consecutive,
                                 ));
                             }
-                            // Timeout fallback: check if free, else fold.
-                            action = if legal.is_some_and(|l| l.can_check) {
-                                PlayerAction::Check
-                            } else {
-                                PlayerAction::Fold
-                            };
+                            action = timeout_fallback(&view);
                         } else {
                             consecutive_timeouts[seat] = 0;
                         }
@@ -697,6 +702,10 @@ pub fn run_duplicate_match(
 
 /// Runs `pairs` duplicate fixed-stack Heads-Up hands (resetting stacks every hand with
 /// swapped seats on the exact same deck) for ultra-low-variance `bb/100` comparison.
+///
+/// Decisions over the time limit are counted and replaced with check/fold, but never forfeit:
+/// every hand stands alone, so `max_consecutive_timeouts` in the policy is ignored and the
+/// reported consecutive-timeout streak is measured within a single hand.
 #[allow(clippy::too_many_arguments)]
 pub fn run_duplicate_hands(
     config: &DuplicateMatchConfig,
@@ -756,6 +765,9 @@ pub fn run_duplicate_hands(
                 StdRng::seed_from_u64(derive_seed(seed, 1)),
                 StdRng::seed_from_u64(derive_seed(seed, 2)),
             ];
+            let mut timeouts = [0u64; 2];
+            let mut consecutive = [0u32; 2];
+            let mut max_consecutive = [0u32; 2];
             let start_evs = table.start_hand_with_deck(d)?;
             for ev in &start_evs {
                 tracker.record_event(ev);
@@ -763,17 +775,26 @@ pub fn run_duplicate_hands(
             while let TablePhase::AwaitingAction(seat) = table.phase() {
                 let view = table.player_view(seat);
                 let t0 = if measure { Some(Instant::now()) } else { None };
-                let action = if seat == 0 {
+                let mut action = if seat == 0 {
                     bot_0.decide_with_budget(&view, &mut rngs[0], limit)
                 } else {
                     bot_1.decide_with_budget(&view, &mut rngs[1], limit)
                 };
                 if let Some(st) = t0 {
-                    let us = st.elapsed().as_micros().min(u64::MAX as u128) as u64;
+                    let elapsed = st.elapsed();
+                    let us = elapsed.as_micros().min(u64::MAX as u128) as u64;
                     if seat == 0 {
                         lat_0.push(us);
                     } else {
                         lat_1.push(us);
+                    }
+                    if limit.is_some_and(|budget| elapsed > budget) {
+                        timeouts[seat] += 1;
+                        consecutive[seat] += 1;
+                        max_consecutive[seat] = max_consecutive[seat].max(consecutive[seat]);
+                        action = timeout_fallback(&view);
+                    } else {
+                        consecutive[seat] = 0;
                     }
                 }
                 let evs = table.apply_action(seat, action)?;
@@ -782,8 +803,12 @@ pub fn run_duplicate_hands(
                 }
             }
             let mut s = tracker.into_stats();
-            let s1 = s.pop().unwrap_or_default();
-            let s0 = s.pop().unwrap_or_default();
+            let mut s1 = s.pop().unwrap_or_default();
+            let mut s0 = s.pop().unwrap_or_default();
+            s0.timeouts = timeouts[0];
+            s0.max_consecutive_timeouts = max_consecutive[0];
+            s1.timeouts = timeouts[1];
+            s1.max_consecutive_timeouts = max_consecutive[1];
             Ok(([table.seats()[0].stack, table.seats()[1].stack], s0, s1))
         };
 
@@ -1041,6 +1066,18 @@ mod tests {
         }
     }
 
+    /// Always wants to call or check, but overruns any small time budget.
+    struct TestSlowBot(Duration);
+    impl Bot for TestSlowBot {
+        fn name(&self) -> &str {
+            "Slow"
+        }
+        fn decide(&mut self, view: &PlayerView, rng: &mut dyn RngCore) -> PlayerAction {
+            std::thread::sleep(self.0);
+            TestCallBot("Slow").decide(view, rng)
+        }
+    }
+
     struct TestRngHungryBot(&'static str, usize);
     impl Bot for TestRngHungryBot {
         fn name(&self) -> &str {
@@ -1288,5 +1325,38 @@ mod tests {
         // Identical symmetric bots on swapped identical decks must cancel to exactly 0 bb/100!
         assert!(hands_summary.bb_per_100.abs() < 1e-9);
         assert_eq!(hands_summary.draws, 10);
+    }
+
+    #[test]
+    fn duplicate_hands_count_timeouts_and_check_or_fold_without_forfeit() {
+        let cfg = DuplicateMatchConfig {
+            timeout_policy: DecisionTimeoutPolicy {
+                limit: Some(Duration::from_millis(5)),
+                max_consecutive_timeouts: 1,
+            },
+            ..DuplicateMatchConfig::default()
+        };
+        let (summary, cancelled) = run_duplicate_hands(
+            &cfg,
+            5,
+            789,
+            &mut || Box::new(TestSlowBot(Duration::from_millis(10))),
+            &mut || Box::new(TestCallBot("Fast")),
+            &AtomicBool::new(false),
+            |_| {},
+        )
+        .expect("dup hands");
+
+        // A forfeit limit of 1 must not stop the run.
+        assert!(!cancelled);
+        assert_eq!(summary.pairs_completed, 5);
+        // Every slow decision is late, so its intended calls never reach the table.
+        assert!(summary.candidate_stats.timeouts > 0);
+        assert_eq!(
+            summary.candidate_stats.timeouts,
+            summary.candidate_latency.samples as u64
+        );
+        assert_eq!(summary.candidate_stats.calls, 0);
+        assert_eq!(summary.candidate_stats.vpip_hands, 0);
     }
 }
