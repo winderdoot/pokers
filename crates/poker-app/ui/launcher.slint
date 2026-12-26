@@ -149,6 +149,7 @@ component FeltShowcase inherits Rectangle {
 
 export component LauncherView inherits Rectangle {
     callback play-table();
+    callback open-simulation();
     callback open-deck-viewer();
     callback open-animation-viewer();
     callback open-options();
@@ -408,35 +409,68 @@ export component LauncherView inherits Rectangle {
                 background: Theme.border-subtle;
             }
 
-            // Upcoming mode: Run Simulation (restrained, unboxed)
-            VerticalLayout {
-                spacing: 4px;
+            // Simulation Lab card
+            Rectangle {
+                height: 68px;
+                border-radius: 10px;
+                background: sim-touch.has-hover ? Theme.surface-elevated : #131921;
+                border-width: 1px;
+                border-color: sim-touch.has-hover ? Theme.brass : Theme.border;
+                animate background { duration: 120ms; }
+                animate border-color { duration: 120ms; }
 
                 HorizontalLayout {
-                    spacing: 12px;
-                    alignment: start;
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    alignment: space-between;
 
-                    Text {
-                        text: "Run Simulation";
-                        color: Theme.text-secondary;
-                        font-size: 15px;
-                        font-weight: 600;
-                        vertical-alignment: center;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 3px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+
+                            Text {
+                                text: "Simulation Lab";
+                                color: Theme.text-primary;
+                                font-size: 16px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: "Duplicate HU";
+                                color: Theme.brass;
+                                font-size: 11px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: "Duplicate matches, gauntlets, round robins & latency stats.";
+                            color: Theme.text-muted;
+                            font-size: 12px;
+                        }
                     }
 
                     Text {
-                        text: "In development";
-                        color: Theme.brass-muted;
-                        font-size: 12px;
+                        text: "Open";
+                        color: sim-touch.has-hover ? Theme.brass : Theme.accent;
+                        font-size: 13px;
+                        font-weight: 700;
                         vertical-alignment: center;
                     }
                 }
 
-                Text {
-                    text: "Multi-table bot benchmarks and analytics.";
-                    color: Theme.text-muted;
-                    font-size: 13px;
-                    wrap: word-wrap;
+                sim-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        UiAudio.button-clicked();
+                        root.open-simulation();
+                    }
                 }
             }
         }

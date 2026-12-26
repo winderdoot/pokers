@@ -1,0 +1,836 @@
+import { ScrollView, LineEdit } from "std-widgets.slint";
+import { Theme, UiAudio, SimBotItem, SimResultRow, SimPairwiseCell } from "theme.slint";
+
+component ModeChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 30px;
+    border-radius: 6px;
+    background: root.active ? Theme.accent : (touch.has-hover ? Theme.surface-hover : Theme.surface-elevated);
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.border;
+    animate background { duration: 100ms; }
+
+    Text {
+        text: root.label;
+        color: root.active ? #052010 : Theme.text-secondary;
+        font-size: 12px;
+        font-weight: root.active ? 700 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            UiAudio.button-clicked();
+            root.clicked();
+        }
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> danger: false;
+    in property <bool> enabled-btn: true;
+    callback clicked();
+
+    height: 34px;
+    border-radius: 7px;
+    opacity: root.enabled-btn ? 1.0 : 0.45;
+    background: root.danger
+        ? (touch.has-hover && root.enabled-btn ? Theme.danger-hover : Theme.danger)
+        : (root.primary
+            ? (touch.has-hover && root.enabled-btn ? Theme.accent-hover : Theme.accent)
+            : (touch.has-hover && root.enabled-btn ? Theme.surface-hover : Theme.surface-elevated));
+    border-width: root.primary || root.danger ? 0px : 1px;
+    border-color: Theme.border;
+
+    Text {
+        text: root.label;
+        color: root.primary ? #052010 : Theme.text-primary;
+        font-size: 12px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled-btn;
+        mouse-cursor: root.enabled-btn ? pointer : default;
+        clicked => {
+            UiAudio.button-clicked();
+            root.clicked();
+        }
+    }
+}
+
+component KpiTile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <color> value-color: Theme.text-primary;
+
+    min-height: 58px;
+    border-radius: 8px;
+    background: #12171e;
+    border-width: 1px;
+    border-color: Theme.border-subtle;
+
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 2px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: 10px;
+            font-weight: 600;
+        }
+
+        Text {
+            text: root.value;
+            color: root.value-color;
+            font-size: 15px;
+            font-weight: 700;
+            overflow: elide;
+        }
+    }
+}
+
+export component SimulationView inherits Rectangle {
+    // 0 = Dup 1v1, 1 = Gauntlet, 2 = Round Robin, 3 = Fixed-Stack Hands, 4 = Sit-and-Go
+    in property <int> mode: 1;
+    // 0 = HU 100BB (20h, clamped 200/400), 1 = Deep 200BB, 2 = Short 12BB, 3 = Custom
+    in property <int> preset: 0;
+    in-out property <string> pairs-text: "25";
+    in-out property <string> stack-text: "10000";
+    in-out property <string> max-hands-text: "1000";
+    in-out property <string> seed-text: "42";
+    in-out property <string> sb-text: "50";
+    in-out property <string> bb-text: "100";
+    in-out property <string> hands-per-level-text: "20";
+    // 0 = Off, 1 = 5000 ms (uploaded baseline), 2 = 30000 ms (remote)
+    in property <int> clock-mode: 1;
+    in property <bool> measure-latency: true;
+
+    in property <[SimBotItem]> bots;
+    in property <bool> running: false;
+    in property <float> progress: 0.0;
+    in property <string> progress-label: "Ready";
+    in property <string> status-message: "";
+    in property <bool> status-is-error: false;
+
+    in property <string> kpi-pairs: "0";
+    in property <string> kpi-hands: "0";
+    in property <string> kpi-elapsed: "—";
+    in property <string> kpi-best-avg-win: "—";
+    in property <string> kpi-peak-p99: "—";
+    in property <int> kpi-warnings: 0;
+    in property <string> warning-banner: "";
+
+    in property <[SimResultRow]> results;
+    in property <[string]> matrix-headers;
+    in property <[SimPairwiseCell]> matrix-cells;
+    in property <bool> show-matrix: false;
+    in property <bool> has-results: false;
+
+    callback back-to-launcher();
+    callback select-mode(int);
+    callback select-preset(int);
+    callback select-clock-mode(int);
+    callback toggle-measure-latency();
+    callback select-candidate-bot(int);
+    callback toggle-opponent-bot(int);
+    callback quick-select-bots(int); // 0 = Core 5, 1 = All, 2 = Clear
+    callback run-simulation(string, string, string, string, string, string, string);
+    callback cancel-simulation();
+    callback export-csv();
+    callback export-markdown();
+
+    background: Theme.bg-room;
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
+
+        // Top bar
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: space-between;
+            height: 40px;
+
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+
+                ActionButton {
+                    width: 96px;
+                    label: "← Launcher";
+                    clicked => { root.back-to-launcher(); }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+
+                    Text {
+                        text: "Simulation Lab";
+                        font-family: "Georgia";
+                        color: Theme.text-primary;
+                        font-size: 20px;
+                        font-weight: 700;
+                    }
+
+                    Text {
+                        text: "Duplicate-deal variance reduction, baselines, HUD metrics & latency profiling.";
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                ActionButton {
+                    width: 108px;
+                    label: "Export CSV";
+                    enabled-btn: root.has-results && !root.running;
+                    clicked => { root.export-csv(); }
+                }
+
+                ActionButton {
+                    width: 130px;
+                    label: "Export Markdown";
+                    enabled-btn: root.has-results && !root.running;
+                    clicked => { root.export-markdown(); }
+                }
+            }
+        }
+
+        // Main split workspace
+        HorizontalLayout {
+            spacing: 16px;
+            vertical-stretch: 1;
+
+            // LEFT PANEL: configuration & bot picker
+            Rectangle {
+                width: 390px;
+                border-radius: 10px;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 12px;
+
+                    ScrollView {
+                        vertical-stretch: 1;
+
+                        VerticalLayout {
+                            spacing: 12px;
+                            padding-right: 6px;
+
+                            // Simulation mode
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: "SIMULATION MODE";
+                                    color: Theme.brass;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    letter-spacing: 0.8px;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ModeChip {
+                                        horizontal-stretch: 1;
+                                        label: "Dup 1v1";
+                                        active: root.mode == 0;
+                                        clicked => { root.select-mode(0); }
+                                    }
+                                    ModeChip {
+                                        horizontal-stretch: 1;
+                                        label: "Gauntlet";
+                                        active: root.mode == 1;
+                                        clicked => { root.select-mode(1); }
+                                    }
+                                    ModeChip {
+                                        horizontal-stretch: 1;
+                                        label: "Round Robin";
+                                        active: root.mode == 2;
+                                        clicked => { root.select-mode(2); }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ModeChip {
+                                        horizontal-stretch: 1;
+                                        label: "Fixed-Stack Hands";
+                                        active: root.mode == 3;
+                                        clicked => { root.select-mode(3); }
+                                    }
+                                    ModeChip {
+                                        horizontal-stretch: 1;
+                                        label: "Sit-and-Go (2–9)";
+                                        active: root.mode == 4;
+                                        clicked => { root.select-mode(4); }
+                                    }
+                                }
+                            }
+
+                            // Rules preset
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: "RULES PRESET";
+                                    color: Theme.brass;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    letter-spacing: 0.8px;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ModeChip {
+                                        horizontal-stretch: 1;
+                                        label: "HU 100BB (20h)";
+                                        active: root.preset == 0;
+                                        clicked => { root.select-preset(0); }
+                                    }
+                                    ModeChip {
+                                        horizontal-stretch: 1;
+                                        label: "Deep 200BB";
+                                        active: root.preset == 1;
+                                        clicked => { root.select-preset(1); }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ModeChip {
+                                        horizontal-stretch: 1;
+                                        label: "Short 12BB";
+                                        active: root.preset == 2;
+                                        clicked => { root.select-preset(2); }
+                                    }
+                                    ModeChip {
+                                        horizontal-stretch: 1;
+                                        label: "Custom";
+                                        active: root.preset == 3;
+                                        clicked => { root.select-preset(3); }
+                                    }
+                                }
+                            }
+
+                            // Numeric parameters
+                            VerticalLayout {
+                                spacing: 8px;
+                                Text {
+                                    text: "PARAMETERS";
+                                    color: Theme.brass;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    letter-spacing: 0.8px;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+                                        Text { text: root.mode == 3 ? "Hand Pairs" : (root.mode == 4 ? "Tournaments" : "Match Pairs"); color: Theme.text-muted; font-size: 11px; }
+                                        LineEdit { text <=> root.pairs-text; enabled: !root.running; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+                                        Text { text: "Starting Stack"; color: Theme.text-muted; font-size: 11px; }
+                                        LineEdit { text <=> root.stack-text; enabled: !root.running; }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+                                        Text { text: "Max Hands Cap"; color: Theme.text-muted; font-size: 11px; }
+                                        LineEdit { text <=> root.max-hands-text; enabled: !root.running; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+                                        Text { text: "Base Seed"; color: Theme.text-muted; font-size: 11px; }
+                                        LineEdit { text <=> root.seed-text; enabled: !root.running; }
+                                    }
+                                }
+
+                                if root.preset == 3 : HorizontalLayout {
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+                                        Text { text: "SB"; color: Theme.text-muted; font-size: 11px; }
+                                        LineEdit { text <=> root.sb-text; enabled: !root.running; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+                                        Text { text: "BB"; color: Theme.text-muted; font-size: 11px; }
+                                        LineEdit { text <=> root.bb-text; enabled: !root.running; }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+                                        Text { text: "Hands/Lvl"; color: Theme.text-muted; font-size: 11px; }
+                                        LineEdit { text <=> root.hands-per-level-text; enabled: !root.running; }
+                                    }
+                                }
+                            }
+
+                            // Clock & latency
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: "TURN CLOCK BUDGET";
+                                    color: Theme.brass;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    letter-spacing: 0.8px;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ModeChip {
+                                        horizontal-stretch: 1;
+                                        label: "5 s (Uploaded)";
+                                        active: root.clock-mode == 1;
+                                        clicked => { root.select-clock-mode(1); }
+                                    }
+                                    ModeChip {
+                                        horizontal-stretch: 1;
+                                        label: "30 s (Remote)";
+                                        active: root.clock-mode == 2;
+                                        clicked => { root.select-clock-mode(2); }
+                                    }
+                                    ModeChip {
+                                        horizontal-stretch: 0.7;
+                                        label: "Off";
+                                        active: root.clock-mode == 0;
+                                        clicked => { root.select-clock-mode(0); }
+                                    }
+                                }
+
+                                Rectangle {
+                                    height: 28px;
+                                    border-radius: 6px;
+                                    background: root.measure-latency ? #11301f : Theme.surface-elevated;
+                                    border-width: 1px;
+                                    border-color: root.measure-latency ? Theme.accent : Theme.border-subtle;
+
+                                    Text {
+                                        text: root.measure-latency ? "✓ Measure per-decision latency (p50/p95/p99/max)" : "  Measure per-decision latency (disabled)";
+                                        color: root.measure-latency ? Theme.accent : Theme.text-muted;
+                                        font-size: 11px;
+                                        horizontal-alignment: left;
+                                        vertical-alignment: center;
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                    }
+
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            UiAudio.button-clicked();
+                                            root.toggle-measure-latency();
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Bot roster picker
+                            VerticalLayout {
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text {
+                                        text: root.mode == 2 || root.mode == 4 ? "PARTICIPANTS" : "BOT ROSTER (CANDIDATE / OPPONENTS)";
+                                        color: Theme.brass;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        ModeChip { width: 52px; height: 22px; label: "Core 5"; active: false; clicked => { root.quick-select-bots(0); } }
+                                        ModeChip { width: 40px; height: 22px; label: "All"; active: false; clicked => { root.quick-select-bots(1); } }
+                                        ModeChip { width: 44px; height: 22px; label: "Clear"; active: false; clicked => { root.quick-select-bots(2); } }
+                                    }
+                                }
+
+                                for bot[idx] in root.bots : Rectangle {
+                                    height: 44px;
+                                    border-radius: 7px;
+                                    background: bot.selected-candidate && root.mode != 2 && root.mode != 4 ? #142a22 : #12171e;
+                                    border-width: 1px;
+                                    border-color: bot.selected-candidate && root.mode != 2 && root.mode != 4 ? Theme.accent : (bot.selected-opponent ? Theme.brass-muted : Theme.border-subtle);
+
+                                    HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+
+                                        // Candidate selector (radio) for 1v1 / Gauntlet / Fixed-Stack
+                                        if root.mode != 2 && root.mode != 4 : Rectangle {
+                                            width: 24px;
+                                            height: 24px;
+                                            y: 10px;
+                                            border-radius: 12px;
+                                            background: bot.selected-candidate ? Theme.accent : transparent;
+                                            border-width: 1.5px;
+                                            border-color: bot.selected-candidate ? Theme.accent : Theme.text-muted;
+
+                                            Text {
+                                                text: bot.selected-candidate ? "C" : "";
+                                                color: #052010;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+
+                                            TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    UiAudio.button-clicked();
+                                                    root.select-candidate-bot(idx);
+                                                }
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 1px;
+
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                alignment: start;
+                                                Text {
+                                                    text: bot.name;
+                                                    color: Theme.text-primary;
+                                                    font-size: 12px;
+                                                    font-weight: 600;
+                                                }
+                                                if bot.is-external : Text {
+                                                    text: "EXTERNAL";
+                                                    color: Theme.accent-blue;
+                                                    font-size: 9px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
+                                                if !bot.is-external && bot.is-core-baseline : Text {
+                                                    text: "CORE";
+                                                    color: Theme.brass;
+                                                    font-size: 9px;
+                                                    font-weight: 700;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: bot.description;
+                                                color: Theme.text-muted;
+                                                font-size: 10px;
+                                                overflow: elide;
+                                            }
+                                        }
+
+                                        // Opponent / participant toggle
+                                        Rectangle {
+                                            width: 52px;
+                                            height: 24px;
+                                            y: 10px;
+                                            border-radius: 5px;
+                                            background: bot.selected-opponent ? Theme.brass : Theme.surface-elevated;
+                                            border-width: 1px;
+                                            border-color: bot.selected-opponent ? Theme.brass : Theme.border;
+
+                                            Text {
+                                                text: bot.selected-opponent ? (root.mode == 2 || root.mode == 4 ? "In" : "Opp") : "+";
+                                                color: bot.selected-opponent ? #161b22 : Theme.text-secondary;
+                                                font-size: 11px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+
+                                            TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    UiAudio.button-clicked();
+                                                    root.toggle-opponent-bot(idx);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Run / Cancel + Progress
+                    Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ActionButton {
+                                horizontal-stretch: 1;
+                                height: 38px;
+                                primary: true;
+                                label: root.running ? "Running..." : "Run Simulation";
+                                enabled-btn: !root.running;
+                                clicked => {
+                                    root.run-simulation(
+                                        root.pairs-text,
+                                        root.stack-text,
+                                        root.max-hands-text,
+                                        root.seed-text,
+                                        root.sb-text,
+                                        root.bb-text,
+                                        root.hands-per-level-text,
+                                    );
+                                }
+                            }
+                            if root.running : ActionButton {
+                                width: 90px;
+                                height: 38px;
+                                danger: true;
+                                label: "Cancel";
+                                clicked => { root.cancel-simulation(); }
+                            }
+                        }
+
+                        Rectangle {
+                            height: 6px;
+                            border-radius: 3px;
+                            background: #0e1319;
+                            clip: true;
+
+                            Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                height: parent.height;
+                                width: parent.width * max(0.0, min(1.0, root.progress));
+                                border-radius: 3px;
+                                background: root.running ? Theme.accent : Theme.brass;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: root.progress-label;
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                            }
+                            if root.status-message != "" : Text {
+                                text: root.status-message;
+                                color: root.status-is-error ? Theme.danger : Theme.accent;
+                                font-size: 11px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // RIGHT PANEL: KPI strip, warnings, results table & matrix
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 10px;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+
+                    // KPI strip
+                    HorizontalLayout {
+                        spacing: 10px;
+                        KpiTile { horizontal-stretch: 1; label: "PAIRS / RUNS"; value: root.kpi-pairs; }
+                        KpiTile { horizontal-stretch: 1; label: "TOTAL HANDS"; value: root.kpi-hands; }
+                        KpiTile { horizontal-stretch: 1; label: "ELAPSED"; value: root.kpi-elapsed; }
+                        KpiTile { horizontal-stretch: 1; label: "AVG HANDS TO WIN"; value: root.kpi-best-avg-win; value-color: Theme.brass; }
+                        KpiTile { horizontal-stretch: 1; label: "PEAK p99 LATENCY"; value: root.kpi-peak-p99; value-color: root.kpi-warnings > 0 ? Theme.danger : Theme.accent; }
+                    }
+
+                    if root.warning-banner != "" : Rectangle {
+                        min-height: 36px;
+                        border-radius: 7px;
+                        background: #361919;
+                        border-width: 1px;
+                        border-color: Theme.danger;
+
+                        Text {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            text: root.warning-banner;
+                            color: #fecaca;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if !root.has-results : Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: 8px;
+                        background: #10151c;
+                        border-width: 1px;
+                        border-color: Theme.border-subtle;
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            Text {
+                                text: "No simulation results yet";
+                                color: Theme.text-secondary;
+                                font-size: 15px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "Select a mode, rules preset, and bot roster on the left, then click Run Simulation.";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+
+                    if root.has-results : ScrollView {
+                        vertical-stretch: 1;
+
+                        VerticalLayout {
+                            spacing: 14px;
+                            padding-right: 6px;
+
+                            // Standings / Matchup table
+                            VerticalLayout {
+                                spacing: 4px;
+
+                                Text {
+                                    text: root.show-matrix ? "OVERALL STANDINGS" : "RESULTS BREAKDOWN";
+                                    color: Theme.brass;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    letter-spacing: 0.8px;
+                                }
+
+                                // Header row
+                                Rectangle {
+                                    height: 30px;
+                                    border-radius: 6px;
+                                    background: #10151c;
+
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        spacing: 8px;
+                                        Text { width: 28px; text: "#"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                        Text { horizontal-stretch: 1.5; text: "BOT / MATCHUP"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                        Text { width: 108px; text: "WIN % (±95% CI)"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                        Text { width: 62px; text: "SWEEP"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                        Text { width: 68px; text: "WIN HANDS"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                        Text { width: 84px; text: "bb/100"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                        Text { horizontal-stretch: 1.1; text: "VPIP / PFR / AF"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                        Text { horizontal-stretch: 1.1; text: "LATENCY (p95/p99/max)"; color: Theme.text-muted; font-size: 10px; font-weight: 700; vertical-alignment: center; }
+                                    }
+                                }
+
+                                for row in root.results : Rectangle {
+                                    height: 46px;
+                                    border-radius: 6px;
+                                    background: row.has-warning ? #2b1818 : (row.rank == 1 ? #13261d : #12171e);
+                                    border-width: 1px;
+                                    border-color: row.has-warning ? Theme.danger : Theme.border-subtle;
+
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        spacing: 8px;
+
+                                        Text { width: 28px; text: row.rank; color: row.rank == 1 ? Theme.brass : Theme.text-muted; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1.5;
+                                            alignment: center;
+                                            Text { text: row.label; color: Theme.text-primary; font-size: 12px; font-weight: 600; overflow: elide; }
+                                            Text { text: row.sub-label; color: Theme.text-muted; font-size: 10px; overflow: elide; }
+                                        }
+                                        VerticalLayout {
+                                            width: 108px;
+                                            alignment: center;
+                                            Text { text: row.win-rate; color: Theme.text-primary; font-size: 12px; font-weight: 700; }
+                                            Text { text: row.ci-label; color: Theme.text-muted; font-size: 10px; }
+                                        }
+                                        Text { width: 62px; text: row.sweep-rate; color: Theme.text-secondary; font-size: 11px; vertical-alignment: center; }
+                                        Text { width: 68px; text: row.avg-hands-to-win; color: Theme.brass; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                        Text { width: 84px; text: row.bb-per-100; color: Theme.text-secondary; font-size: 11px; vertical-alignment: center; }
+                                        Text { horizontal-stretch: 1.1; text: row.hud-summary; color: Theme.text-secondary; font-size: 11px; vertical-alignment: center; overflow: elide; }
+                                        Text { horizontal-stretch: 1.1; text: row.latency-summary; color: row.has-warning ? #fca5a5 : Theme.accent; font-size: 10px; vertical-alignment: center; overflow: elide; }
+                                    }
+                                }
+                            }
+
+                            // Pairwise Matrix (Round Robin mode)
+                            if root.show-matrix : VerticalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: "PAIRWISE MATRIX (ROW WIN % / AVG HANDS)";
+                                    color: Theme.brass;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    letter-spacing: 0.8px;
+                                }
+
+                                for cell in root.matrix-cells : Rectangle {
+                                    height: 28px;
+                                    border-radius: 5px;
+                                    background: cell.is-self ? #10151c : (cell.win-pct-val >= 55.0 ? #123022 : (cell.win-pct-val <= 45.0 ? #2e1919 : #1c222b));
+                                    border-width: 1px;
+                                    border-color: Theme.border-subtle;
+
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        alignment: space-between;
+                                        Text { text: cell.row-name + "  vs  " + cell.col-name; color: Theme.text-secondary; font-size: 11px; vertical-alignment: center; }
+                                        Text { text: cell.win-rate + "  ·  " + cell.avg-hands; color: cell.win-pct-val >= 55.0 ? Theme.accent : (cell.win-pct-val <= 45.0 ? #fca5a5 : Theme.text-primary); font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -199,3 +199,39 @@ export struct BoardRevealCardData {
     arc-lift: float,        // 0.0..1.0 parabolic lift
     rotation-deg: float,
 }
+
+export struct SimBotItem {
+    id: string,
+    name: string,
+    description: string,
+    is-core-baseline: bool,
+    is-external: bool,
+    selected-candidate: bool,
+    selected-opponent: bool,
+}
+
+export struct SimResultRow {
+    rank: int,
+    label: string,
+    sub-label: string,
+    matches: int,
+    win-rate: string,
+    ci-label: string,
+    sweep-rate: string,
+    avg-hands-to-win: string,
+    bb-per-100: string,
+    hud-summary: string,
+    latency-summary: string,
+    has-warning: bool,
+}
+
+export struct SimPairwiseCell {
+    row-index: int,
+    col-index: int,
+    row-name: string,
+    col-name: string,
+    win-rate: string,
+    avg-hands: string,
+    win-pct-val: float,
+    is-self: bool,
+}
