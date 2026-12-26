@@ -106,6 +106,33 @@ impl BlindSchedule {
         }
     }
 
+    /// Standard Heads-Up 100 BB freezeout schedule (no ante, escalating every 20 hands,
+    /// clamped strictly at `200/400`).
+    pub fn heads_up_100bb_20h() -> Self {
+        Self::new(vec![
+            BlindLevel {
+                hands_per_level: Some(20),
+                forced_bets: ForcedBets::blinds(50, 100),
+            },
+            BlindLevel {
+                hands_per_level: Some(20),
+                forced_bets: ForcedBets::blinds(75, 150),
+            },
+            BlindLevel {
+                hands_per_level: Some(20),
+                forced_bets: ForcedBets::blinds(100, 200),
+            },
+            BlindLevel {
+                hands_per_level: Some(20),
+                forced_bets: ForcedBets::blinds(150, 300),
+            },
+            BlindLevel {
+                hands_per_level: None,
+                forced_bets: ForcedBets::blinds(200, 400),
+            },
+        ])
+    }
+
     /// Creates a multi-level blind schedule. Panics if `levels` is empty.
     pub fn new(levels: Vec<BlindLevel>) -> Self {
         assert!(!levels.is_empty(), "BlindSchedule must have at least one level");
@@ -213,5 +240,17 @@ mod tests {
             schedule.forced_bets_for_hand(999),
             ForcedBets::with_ante(50, 100, 10)
         );
+    }
+
+    #[test]
+    fn heads_up_100bb_20h_clamps_at_200_400() {
+        let schedule = BlindSchedule::heads_up_100bb_20h();
+        assert_eq!(schedule.forced_bets_for_hand(1), ForcedBets::blinds(50, 100));
+        assert_eq!(schedule.forced_bets_for_hand(20), ForcedBets::blinds(50, 100));
+        assert_eq!(schedule.forced_bets_for_hand(21), ForcedBets::blinds(75, 150));
+        assert_eq!(schedule.forced_bets_for_hand(41), ForcedBets::blinds(100, 200));
+        assert_eq!(schedule.forced_bets_for_hand(61), ForcedBets::blinds(150, 300));
+        assert_eq!(schedule.forced_bets_for_hand(81), ForcedBets::blinds(200, 400));
+        assert_eq!(schedule.forced_bets_for_hand(1000), ForcedBets::blinds(200, 400));
     }
 }

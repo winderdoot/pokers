@@ -96,6 +96,23 @@ impl HandState {
         blinds: ForcedBets,
         rng: &mut R,
     ) -> (Self, Vec<GameEvent>) {
+        let mut deck = variant.build_deck();
+        deck.shuffle(rng);
+        Self::start_with_deck(hand_number, variant, participants, dealer_pos, blinds, deck)
+    }
+
+    /// Starts a new hand using a caller-supplied pre-shuffled [`Deck`].
+    ///
+    /// Useful for duplicate deals (replaying identical card sequences across swapped seats)
+    /// and deterministic edge-case unit tests.
+    pub fn start_with_deck<V: Variant>(
+        hand_number: u64,
+        variant: &V,
+        participants: &[(SeatId, u64)],
+        dealer_pos: usize,
+        blinds: ForcedBets,
+        deck: Deck,
+    ) -> (Self, Vec<GameEvent>) {
         assert!(
             participants.len() >= 2,
             "a poker hand requires at least 2 participants"
@@ -104,9 +121,6 @@ impl HandState {
             dealer_pos < participants.len(),
             "dealer_pos out of bounds"
         );
-
-        let mut deck = variant.build_deck();
-        deck.shuffle(rng);
 
         let seats: Vec<HandSeat> = participants
             .iter()

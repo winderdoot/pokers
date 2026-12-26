@@ -1,11 +1,16 @@
-//! Headless Sit-and-Go tournament simulation runner.
+//! Headless Sit-and-Go and duplicate-deal Heads-Up simulation runners.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use crate::bot::Bot;
-use crate::rules::Variant;
-use crate::state::{EngineError, GameEvent, SeatId, Table, TableConfig, TablePhase};
+use crate::cards::Deck;
+use crate::rules::{BlindSchedule, TexasHoldem, Variant};
+use crate::state::{EngineError, GameEvent, PlayerAction, SeatId, Table, TableConfig, TablePhase};
+use crate::stats::{HandStatsTracker, HudStats, LatencySummary};
 
 /// Final placement and stack for a single seat in a completed tournament.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +39,148 @@ pub struct SimulationSummary {
     pub average_finish_by_seat: Vec<f64>,
 }
 
+/// Optional per-decision timeout simulation policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DecisionTimeoutPolicy {
+    /// Time budget passed to [`Bot::decide_with_budget`] and checked against wall-clock time.
+    pub limit: Option<Duration>,
+    /// Number of consecutive overruns before forfeiting the match (0 disables forfeits).
+    pub max_consecutive_timeouts: u32,
+}
+
+/// Progress snapshot emitted during long-running duplicate simulations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SimProgress {
+    pub completed: usize,
+    pub total: usize,
+    pub hands_played: u64,
+}
+
+/// Outcome of a single Heads-Up freezeout game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HuMatchOutcome {
+    /// Winning seat (`0` or `1`), or `None` on an exact-stack draw at `max_hands`.
+    pub winner: Option<SeatId>,
+    pub hands_played: u64,
+    pub hit_hand_cap: bool,
+    pub forfeited_seat: Option<SeatId>,
+    pub final_stacks: [u64; 2],
+    pub stats: [HudStats; 2],
+}
+
+/// Paired mirror-match outcome using identical pre-shuffled decks with swapped seats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicatePairOutcome {
+    pub deal_seed: u64,
+    /// Match A: candidate at seat 0 (BTN hand 1), opponent at seat 1.
+    pub match_a: HuMatchOutcome,
+    /// Match B: opponent at seat 0 (BTN hand 1), candidate at seat 1.
+    pub match_b: HuMatchOutcome,
+    pub candidate_wins: u8,
+    pub opponent_wins: u8,
+    pub draws: u8,
+}
+
+/// Configuration for duplicate Heads-Up freezeout simulations.
+#[derive(Debug, Clone)]
+pub struct DuplicateMatchConfig {
+    pub starting_stack: u64,
+    pub blind_schedule: BlindSchedule,
+    pub max_hands: u64,
+    pub measure_latency: bool,
+    pub timeout_policy: DecisionTimeoutPolicy,
+}
+
+impl Default for DuplicateMatchConfig {
+    fn default() -> Self {
+        Self {
+            starting_stack: 10_000,
+            blind_schedule: BlindSchedule::heads_up_100bb_20h(),
+            max_hands: 1_000,
+            measure_latency: false,
+            timeout_policy: DecisionTimeoutPolicy::default(),
+        }
+    }
+}
+
+/// Aggregated statistics for one bot matchup over multiple duplicate HU pairs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DuplicateMatchupSummary {
+    pub candidate_name: String,
+    pub opponent_name: String,
+    pub pairs_completed: usize,
+    pub matches_played: usize,
+    pub total_hands: u64,
+    pub candidate_wins: usize,
+    pub opponent_wins: usize,
+    pub draws: usize,
+    pub candidate_sweeps: usize,
+    pub splits: usize,
+    pub opponent_sweeps: usize,
+    /// Average hands played across matches won by the candidate (tiebreaker metric).
+    pub avg_hands_to_win_candidate: f64,
+    /// Average hands played across matches won by the opponent.
+    pub avg_hands_to_win_opponent: f64,
+    /// Candidate match win rate in `[0.0, 1.0]` (draws count as 0.5).
+    pub win_rate: f64,
+    /// Half-width of the 95% confidence interval over paired scores.
+    pub win_rate_ci95: f64,
+    /// Candidate bb/100 across played hands (relative to initial big blind).
+    pub bb_per_100: f64,
+    /// Half-width of the 95% confidence interval for paired `bb/100`.
+    pub bb_per_100_ci95: f64,
+    pub candidate_stats: HudStats,
+    pub opponent_stats: HudStats,
+    pub candidate_latency: LatencySummary,
+    pub opponent_latency: LatencySummary,
+}
+
+/// Result of a full duplicate Heads-Up series (or fixed-stack hand series).
+#[derive(Debug, Clone)]
+pub struct SeriesResult {
+    pub matchups: Vec<DuplicateMatchupSummary>,
+    pub cancelled: bool,
+    pub elapsed: Duration,
+}
+
+fn derive_seed(base: u64, salt: u64) -> u64 {
+    // SplitMix64 mixing so deck RNG and per-seat bot RNGs are strictly independent.
+    let mut z = base.wrapping_add(salt.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+fn mean_and_ci95(values: &[f64]) -> (f64, f64) {
+    let n = values.len();
+    if n == 0 {
+        return (0.0, 0.0);
+    }
+    let mean = values.iter().sum::<f64>() / n as f64;
+    if n < 2 {
+        return (mean, 0.0);
+    }
+    let var = values.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1) as f64;
+    let se = (var / n as f64).sqrt();
+    (mean, 1.96 * se)
+}
+
+/// Pre-generates `count` deterministically shuffled decks for `variant` from `deal_seed`.
+pub fn generate_decks<V: Variant>(variant: &V, deal_seed: u64, count: usize) -> Vec<Deck> {
+    let mut deck_rng = StdRng::seed_from_u64(derive_seed(deal_seed, 0xD00D));
+    (0..count)
+        .map(|_| {
+            let mut deck = variant.build_deck();
+            deck.shuffle(&mut deck_rng);
+            deck
+        })
+        .collect()
+}
+
 /// Runs a single seeded Sit-and-Go tournament to completion, invoking `on_event` for every [`GameEvent`].
+///
+/// Deck shuffling and each seat's bot RNG are strictly separated so differing bot RNG
+/// consumption never perturbs the card sequence.
 ///
 /// If `max_hands` is `Some(limit)` and the tournament has not finished after `limit` hands,
 /// returns `Err(EngineError::InvalidConfig(...))`.
@@ -57,7 +203,14 @@ where
         )));
     }
 
-    let mut rng = StdRng::seed_from_u64(seed);
+    let mut deck_rng = StdRng::seed_from_u64(derive_seed(seed, 0));
+    let mut bot_rngs: Vec<StdRng> = (0..bots.len())
+        .map(|i| StdRng::seed_from_u64(derive_seed(seed, (i + 1) as u64)))
+        .collect();
+    for bot in bots.iter_mut() {
+        bot.on_new_match();
+    }
+
     let mut table = Table::new(config)?;
 
     loop {
@@ -90,14 +243,14 @@ where
                         "tournament exceeded max_hands limit ({limit})"
                     )));
                 }
-                let events = table.start_hand(&mut rng)?;
+                let events = table.start_hand(&mut deck_rng)?;
                 for ev in &events {
                     on_event(ev);
                 }
             }
             TablePhase::AwaitingAction(seat) => {
                 let view = table.player_view(seat);
-                let action = bots[seat].decide(&view, &mut rng);
+                let action = bots[seat].decide(&view, &mut bot_rngs[seat]);
                 let events = table.apply_action(seat, action)?;
                 for ev in &events {
                     on_event(ev);
@@ -163,12 +316,669 @@ where
     })
 }
 
+fn play_single_hu_freezeout(
+    config: &DuplicateMatchConfig,
+    bot_0: &mut dyn Bot,
+    bot_1: &mut dyn Bot,
+    decks: &[Deck],
+    match_seed: u64,
+    lat_0: &mut Option<Vec<u64>>,
+    lat_1: &mut Option<Vec<u64>>,
+) -> Result<HuMatchOutcome, EngineError> {
+    let table_cfg = TableConfig {
+        variant: TexasHoldem::no_limit(),
+        player_names: vec![bot_0.name().to_string(), bot_1.name().to_string()],
+        starting_stack: config.starting_stack,
+        blind_schedule: config.blind_schedule.clone(),
+    };
+    let mut table = Table::new(table_cfg)?;
+    let mut tracker = HandStatsTracker::new(2);
+    let mut fallback_deck_rng = StdRng::seed_from_u64(derive_seed(match_seed, 0xF00D));
+    let mut bot_rngs = [
+        StdRng::seed_from_u64(derive_seed(match_seed, 1)),
+        StdRng::seed_from_u64(derive_seed(match_seed, 2)),
+    ];
+    bot_0.on_new_match();
+    bot_1.on_new_match();
+
+    let mut consecutive_timeouts = [0u32; 2];
+    let mut total_timeouts = [0u64; 2];
+    let mut max_consecutive = [0u32; 2];
+    let limit = config.timeout_policy.limit;
+    let max_consec_limit = config.timeout_policy.max_consecutive_timeouts;
+    let measure = config.measure_latency || limit.is_some();
+
+    let finalize = |table: &Table<TexasHoldem>,
+                    tracker: HandStatsTracker,
+                    winner: Option<SeatId>,
+                    hit_hand_cap: bool,
+                    forfeited_seat: Option<SeatId>,
+                    total_timeouts: [u64; 2],
+                    max_consecutive: [u32; 2]| {
+        let mut stats_vec = tracker.into_stats();
+        let mut s1 = stats_vec.pop().unwrap_or_default();
+        let mut s0 = stats_vec.pop().unwrap_or_default();
+        s0.timeouts = total_timeouts[0];
+        s0.max_consecutive_timeouts = max_consecutive[0];
+        s1.timeouts = total_timeouts[1];
+        s1.max_consecutive_timeouts = max_consecutive[1];
+        HuMatchOutcome {
+            winner,
+            hands_played: table.hand_number(),
+            hit_hand_cap,
+            forfeited_seat,
+            final_stacks: [table.seats()[0].stack, table.seats()[1].stack],
+            stats: [s0, s1],
+        }
+    };
+
+    loop {
+        match table.phase() {
+            TablePhase::Finished { winner } => {
+                return Ok(finalize(
+                    &table,
+                    tracker,
+                    Some(winner),
+                    false,
+                    None,
+                    total_timeouts,
+                    max_consecutive,
+                ));
+            }
+            TablePhase::BetweenHands => {
+                let hand_idx = table.hand_number() as usize;
+                if table.hand_number() >= config.max_hands {
+                    let s0 = table.seats()[0].stack;
+                    let s1 = table.seats()[1].stack;
+                    let winner = match s0.cmp(&s1) {
+                        std::cmp::Ordering::Greater => Some(0),
+                        std::cmp::Ordering::Less => Some(1),
+                        std::cmp::Ordering::Equal => None,
+                    };
+                    return Ok(finalize(
+                        &table,
+                        tracker,
+                        winner,
+                        true,
+                        None,
+                        total_timeouts,
+                        max_consecutive,
+                    ));
+                }
+                let deck = if let Some(d) = decks.get(hand_idx) {
+                    d.clone()
+                } else {
+                    let mut d = table.variant().build_deck();
+                    d.shuffle(&mut fallback_deck_rng);
+                    d
+                };
+                let events = table.start_hand_with_deck(deck)?;
+                for ev in &events {
+                    tracker.record_event(ev);
+                }
+            }
+            TablePhase::AwaitingAction(seat) => {
+                let view = table.player_view(seat);
+                let legal = view.legal_actions;
+                let t0 = if measure { Some(Instant::now()) } else { None };
+                let mut action = if seat == 0 {
+                    bot_0.decide_with_budget(&view, &mut bot_rngs[0], limit)
+                } else {
+                    bot_1.decide_with_budget(&view, &mut bot_rngs[1], limit)
+                };
+                if let Some(start) = t0 {
+                    let elapsed = start.elapsed();
+                    let us = elapsed.as_micros().min(u64::MAX as u128) as u64;
+                    if seat == 0 {
+                        if let Some(buf) = lat_0.as_mut() {
+                            buf.push(us);
+                        }
+                    } else if let Some(buf) = lat_1.as_mut() {
+                        buf.push(us);
+                    }
+                    if let Some(budget) = limit {
+                        if elapsed > budget {
+                            total_timeouts[seat] += 1;
+                            consecutive_timeouts[seat] += 1;
+                            max_consecutive[seat] =
+                                max_consecutive[seat].max(consecutive_timeouts[seat]);
+                            if max_consec_limit > 0
+                                && consecutive_timeouts[seat] >= max_consec_limit
+                            {
+                                return Ok(finalize(
+                                    &table,
+                                    tracker,
+                                    Some(1 - seat),
+                                    false,
+                                    Some(seat),
+                                    total_timeouts,
+                                    max_consecutive,
+                                ));
+                            }
+                            // Timeout fallback: check if free, else fold.
+                            action = if legal.is_some_and(|l| l.can_check) {
+                                PlayerAction::Check
+                            } else {
+                                PlayerAction::Fold
+                            };
+                        } else {
+                            consecutive_timeouts[seat] = 0;
+                        }
+                    }
+                }
+                let events = table.apply_action(seat, action)?;
+                for ev in &events {
+                    tracker.record_event(ev);
+                }
+            }
+        }
+    }
+}
+
+/// Runs a single duplicate Heads-Up freezeout pair (seat-swapped with identical decks).
+///
+/// Match A seats `candidate` at seat 0 (button on hand 1); Match B swaps seats with the exact
+/// same deck sequence so card-distribution variance largely cancels out.
+pub fn run_duplicate_pair(
+    config: &DuplicateMatchConfig,
+    candidate: &mut dyn Bot,
+    opponent: &mut dyn Bot,
+    deal_seed: u64,
+    cand_latencies: &mut Option<Vec<u64>>,
+    opp_latencies: &mut Option<Vec<u64>>,
+) -> Result<DuplicatePairOutcome, EngineError> {
+    let variant = TexasHoldem::no_limit();
+    // Pre-generate enough decks up front for typical matches; fallback RNG extends past this if needed.
+    let pregen = (config.max_hands as usize).min(200);
+    let decks = generate_decks(&variant, deal_seed, pregen);
+
+    let match_a = play_single_hu_freezeout(
+        config,
+        candidate,
+        opponent,
+        &decks,
+        derive_seed(deal_seed, 0xA0),
+        cand_latencies,
+        opp_latencies,
+    )?;
+    let match_b = play_single_hu_freezeout(
+        config,
+        opponent,
+        candidate,
+        &decks,
+        derive_seed(deal_seed, 0xB0),
+        opp_latencies,
+        cand_latencies,
+    )?;
+
+    let mut candidate_wins = 0u8;
+    let mut opponent_wins = 0u8;
+    let mut draws = 0u8;
+    match match_a.winner {
+        Some(0) => candidate_wins += 1,
+        Some(1) => opponent_wins += 1,
+        _ => draws += 1,
+    }
+    match match_b.winner {
+        Some(1) => candidate_wins += 1,
+        Some(0) => opponent_wins += 1,
+        _ => draws += 1,
+    }
+
+    Ok(DuplicatePairOutcome {
+        deal_seed,
+        match_a,
+        match_b,
+        candidate_wins,
+        opponent_wins,
+        draws,
+    })
+}
+
+/// Runs `pairs` duplicate Heads-Up freezeout pairs between `candidate` and `opponent`.
+#[allow(clippy::too_many_arguments)]
+pub fn run_duplicate_match(
+    config: &DuplicateMatchConfig,
+    pairs: usize,
+    base_seed: u64,
+    make_candidate: &mut dyn FnMut() -> Box<dyn Bot>,
+    make_opponent: &mut dyn FnMut() -> Box<dyn Bot>,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(SimProgress),
+) -> Result<(DuplicateMatchupSummary, bool), EngineError> {
+    let mut cand = make_candidate();
+    let mut opp = make_opponent();
+    let cand_name = cand.name().to_string();
+    let opp_name = opp.name().to_string();
+
+    let mut cand_lat = if config.measure_latency || config.timeout_policy.limit.is_some() {
+        Some(Vec::new())
+    } else {
+        None
+    };
+    let mut opp_lat = if config.measure_latency || config.timeout_policy.limit.is_some() {
+        Some(Vec::new())
+    } else {
+        None
+    };
+
+    let bb = config.blind_schedule.forced_bets_for_hand(1).big_blind.max(1) as f64;
+    let mut total_hands = 0u64;
+    let mut cand_wins = 0usize;
+    let mut opp_wins = 0usize;
+    let mut draws = 0usize;
+    let mut cand_sweeps = 0usize;
+    let mut splits = 0usize;
+    let mut opp_sweeps = 0usize;
+    let mut cand_win_hands_sum = 0u64;
+    let mut opp_win_hands_sum = 0u64;
+    let mut cand_stats = HudStats::default();
+    let mut opp_stats = HudStats::default();
+    let mut pair_scores: Vec<f64> = Vec::with_capacity(pairs);
+    let mut pair_bb100: Vec<f64> = Vec::with_capacity(pairs);
+    let mut cancelled = false;
+
+    for i in 0..pairs {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        let deal_seed = base_seed.wrapping_add(i as u64);
+        let outcome = run_duplicate_pair(
+            config,
+            cand.as_mut(),
+            opp.as_mut(),
+            deal_seed,
+            &mut cand_lat,
+            &mut opp_lat,
+        )?;
+
+        let pair_hands = outcome.match_a.hands_played + outcome.match_b.hands_played;
+        total_hands += pair_hands;
+        cand_wins += outcome.candidate_wins as usize;
+        opp_wins += outcome.opponent_wins as usize;
+        draws += outcome.draws as usize;
+
+        if outcome.candidate_wins == 2 {
+            cand_sweeps += 1;
+        } else if outcome.opponent_wins == 2 {
+            opp_sweeps += 1;
+        } else {
+            splits += 1;
+        }
+
+        if outcome.match_a.winner == Some(0) {
+            cand_win_hands_sum += outcome.match_a.hands_played;
+        } else if outcome.match_a.winner == Some(1) {
+            opp_win_hands_sum += outcome.match_a.hands_played;
+        }
+        if outcome.match_b.winner == Some(1) {
+            cand_win_hands_sum += outcome.match_b.hands_played;
+        } else if outcome.match_b.winner == Some(0) {
+            opp_win_hands_sum += outcome.match_b.hands_played;
+        }
+
+        cand_stats.merge(&outcome.match_a.stats[0]);
+        opp_stats.merge(&outcome.match_a.stats[1]);
+        opp_stats.merge(&outcome.match_b.stats[0]);
+        cand_stats.merge(&outcome.match_b.stats[1]);
+
+        let score = (outcome.candidate_wins as f64 + 0.5 * outcome.draws as f64) / 2.0;
+        pair_scores.push(score);
+
+        let start = config.starting_stack as f64;
+        let cand_net = (outcome.match_a.final_stacks[0] as f64 - start)
+            + (outcome.match_b.final_stacks[1] as f64 - start);
+        if pair_hands > 0 {
+            pair_bb100.push((cand_net / bb) * (100.0 / pair_hands as f64));
+        }
+
+        on_progress(SimProgress {
+            completed: i + 1,
+            total: pairs,
+            hands_played: total_hands,
+        });
+    }
+
+    let pairs_completed = pair_scores.len();
+    let matches_played = pairs_completed * 2;
+    let (win_rate, win_rate_ci95) = mean_and_ci95(&pair_scores);
+    let (bb_per_100, bb_per_100_ci95) = mean_and_ci95(&pair_bb100);
+    let avg_hands_to_win_candidate = if cand_wins == 0 {
+        0.0
+    } else {
+        cand_win_hands_sum as f64 / cand_wins as f64
+    };
+    let avg_hands_to_win_opponent = if opp_wins == 0 {
+        0.0
+    } else {
+        opp_win_hands_sum as f64 / opp_wins as f64
+    };
+
+    Ok((
+        DuplicateMatchupSummary {
+            candidate_name: cand_name,
+            opponent_name: opp_name,
+            pairs_completed,
+            matches_played,
+            total_hands,
+            candidate_wins: cand_wins,
+            opponent_wins: opp_wins,
+            draws,
+            candidate_sweeps: cand_sweeps,
+            splits,
+            opponent_sweeps: opp_sweeps,
+            avg_hands_to_win_candidate,
+            avg_hands_to_win_opponent,
+            win_rate,
+            win_rate_ci95,
+            bb_per_100,
+            bb_per_100_ci95,
+            candidate_stats: cand_stats,
+            opponent_stats: opp_stats,
+            candidate_latency: LatencySummary::from_samples(cand_lat.unwrap_or_default()),
+            opponent_latency: LatencySummary::from_samples(opp_lat.unwrap_or_default()),
+        },
+        cancelled,
+    ))
+}
+
+/// Runs `pairs` duplicate fixed-stack Heads-Up hands (resetting stacks every hand with
+/// swapped seats on the exact same deck) for ultra-low-variance `bb/100` comparison.
+#[allow(clippy::too_many_arguments)]
+pub fn run_duplicate_hands(
+    config: &DuplicateMatchConfig,
+    pairs: usize,
+    base_seed: u64,
+    make_candidate: &mut dyn FnMut() -> Box<dyn Bot>,
+    make_opponent: &mut dyn FnMut() -> Box<dyn Bot>,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(SimProgress),
+) -> Result<(DuplicateMatchupSummary, bool), EngineError> {
+    let mut cand = make_candidate();
+    let mut opp = make_opponent();
+    let cand_name = cand.name().to_string();
+    let opp_name = opp.name().to_string();
+    let variant = TexasHoldem::no_limit();
+    let blinds = config.blind_schedule.forced_bets_for_hand(1);
+    let bb = blinds.big_blind.max(1) as f64;
+    let measure = config.measure_latency || config.timeout_policy.limit.is_some();
+    let limit = config.timeout_policy.limit;
+
+    let mut cand_lat: Vec<u64> = Vec::new();
+    let mut opp_lat: Vec<u64> = Vec::new();
+    let mut cand_stats = HudStats::default();
+    let mut opp_stats = HudStats::default();
+    let mut pair_bb100: Vec<f64> = Vec::with_capacity(pairs);
+    let mut pair_scores: Vec<f64> = Vec::with_capacity(pairs);
+    let mut cand_wins = 0usize;
+    let mut opp_wins = 0usize;
+    let mut draws = 0usize;
+    let mut cancelled = false;
+
+    for i in 0..pairs {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        let deal_seed = base_seed.wrapping_add(i as u64);
+        let deck = generate_decks(&variant, deal_seed, 1).pop().expect("1 deck");
+
+        let play_hand = |bot_0: &mut dyn Bot,
+                         bot_1: &mut dyn Bot,
+                         d: Deck,
+                         seed: u64,
+                         lat_0: &mut Vec<u64>,
+                         lat_1: &mut Vec<u64>|
+         -> Result<([u64; 2], HudStats, HudStats), EngineError> {
+            let mut table = Table::new(TableConfig {
+                variant: TexasHoldem::no_limit(),
+                player_names: vec![bot_0.name().to_string(), bot_1.name().to_string()],
+                starting_stack: config.starting_stack,
+                blind_schedule: BlindSchedule::fixed(blinds),
+            })?;
+            bot_0.on_new_match();
+            bot_1.on_new_match();
+            let mut tracker = HandStatsTracker::new(2);
+            let mut rngs = [
+                StdRng::seed_from_u64(derive_seed(seed, 1)),
+                StdRng::seed_from_u64(derive_seed(seed, 2)),
+            ];
+            let start_evs = table.start_hand_with_deck(d)?;
+            for ev in &start_evs {
+                tracker.record_event(ev);
+            }
+            while let TablePhase::AwaitingAction(seat) = table.phase() {
+                let view = table.player_view(seat);
+                let t0 = if measure { Some(Instant::now()) } else { None };
+                let action = if seat == 0 {
+                    bot_0.decide_with_budget(&view, &mut rngs[0], limit)
+                } else {
+                    bot_1.decide_with_budget(&view, &mut rngs[1], limit)
+                };
+                if let Some(st) = t0 {
+                    let us = st.elapsed().as_micros().min(u64::MAX as u128) as u64;
+                    if seat == 0 {
+                        lat_0.push(us);
+                    } else {
+                        lat_1.push(us);
+                    }
+                }
+                let evs = table.apply_action(seat, action)?;
+                for ev in &evs {
+                    tracker.record_event(ev);
+                }
+            }
+            let mut s = tracker.into_stats();
+            let s1 = s.pop().unwrap_or_default();
+            let s0 = s.pop().unwrap_or_default();
+            Ok(([table.seats()[0].stack, table.seats()[1].stack], s0, s1))
+        };
+
+        let (stacks_a, sa0, sa1) = play_hand(
+            cand.as_mut(),
+            opp.as_mut(),
+            deck.clone(),
+            derive_seed(deal_seed, 0xA1),
+            &mut cand_lat,
+            &mut opp_lat,
+        )?;
+        let (stacks_b, sb0, sb1) = play_hand(
+            opp.as_mut(),
+            cand.as_mut(),
+            deck,
+            derive_seed(deal_seed, 0xB1),
+            &mut opp_lat,
+            &mut cand_lat,
+        )?;
+
+        cand_stats.merge(&sa0);
+        opp_stats.merge(&sa1);
+        opp_stats.merge(&sb0);
+        cand_stats.merge(&sb1);
+
+        let start = config.starting_stack as f64;
+        let net = (stacks_a[0] as f64 - start) + (stacks_b[1] as f64 - start);
+        pair_bb100.push((net / bb) * 50.0); // 100 / 2 hands = 50
+        match net.partial_cmp(&0.0) {
+            Some(std::cmp::Ordering::Greater) => {
+                cand_wins += 1;
+                pair_scores.push(1.0);
+            }
+            Some(std::cmp::Ordering::Less) => {
+                opp_wins += 1;
+                pair_scores.push(0.0);
+            }
+            _ => {
+                draws += 1;
+                pair_scores.push(0.5);
+            }
+        }
+
+        on_progress(SimProgress {
+            completed: i + 1,
+            total: pairs,
+            hands_played: ((i + 1) * 2) as u64,
+        });
+    }
+
+    let pairs_completed = pair_scores.len();
+    let (win_rate, win_rate_ci95) = mean_and_ci95(&pair_scores);
+    let (bb_per_100, bb_per_100_ci95) = mean_and_ci95(&pair_bb100);
+
+    Ok((
+        DuplicateMatchupSummary {
+            candidate_name: cand_name,
+            opponent_name: opp_name,
+            pairs_completed,
+            matches_played: pairs_completed * 2,
+            total_hands: (pairs_completed * 2) as u64,
+            candidate_wins: cand_wins,
+            opponent_wins: opp_wins,
+            draws,
+            candidate_sweeps: cand_wins,
+            splits: draws,
+            opponent_sweeps: opp_wins,
+            avg_hands_to_win_candidate: 1.0,
+            avg_hands_to_win_opponent: 1.0,
+            win_rate,
+            win_rate_ci95,
+            bb_per_100,
+            bb_per_100_ci95,
+            candidate_stats: cand_stats,
+            opponent_stats: opp_stats,
+            candidate_latency: LatencySummary::from_samples(cand_lat),
+            opponent_latency: LatencySummary::from_samples(opp_lat),
+        },
+        cancelled,
+    ))
+}
+
+/// Runs a candidate bot against a slice of opponent factories in duplicate HU freezeout pairs.
+#[allow(clippy::too_many_arguments)]
+pub fn run_duplicate_gauntlet(
+    config: &DuplicateMatchConfig,
+    pairs_per_opponent: usize,
+    base_seed: u64,
+    make_candidate: &mut dyn FnMut() -> Box<dyn Bot>,
+    opponents: &mut [Box<dyn FnMut() -> Box<dyn Bot>>],
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(SimProgress),
+) -> Result<SeriesResult, EngineError> {
+    let start = Instant::now();
+    let total_pairs = pairs_per_opponent * opponents.len();
+    let mut completed_so_far = 0usize;
+    let mut hands_so_far = 0u64;
+    let mut matchups = Vec::with_capacity(opponents.len());
+    let mut cancelled = false;
+
+    for (idx, make_opp) in opponents.iter_mut().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        let seed = derive_seed(base_seed, (idx + 1) as u64);
+        let (summary, was_cancelled) = run_duplicate_match(
+            config,
+            pairs_per_opponent,
+            seed,
+            make_candidate,
+            make_opp.as_mut(),
+            cancel,
+            |p| {
+                on_progress(SimProgress {
+                    completed: completed_so_far + p.completed,
+                    total: total_pairs,
+                    hands_played: hands_so_far + p.hands_played,
+                });
+            },
+        )?;
+        completed_so_far += summary.pairs_completed;
+        hands_so_far += summary.total_hands;
+        matchups.push(summary);
+        if was_cancelled {
+            cancelled = true;
+            break;
+        }
+    }
+
+    Ok(SeriesResult {
+        matchups,
+        cancelled,
+        elapsed: start.elapsed(),
+    })
+}
+
+/// Runs an all-vs-all duplicate HU freezeout round-robin matrix across `factories`.
+pub fn run_round_robin(
+    config: &DuplicateMatchConfig,
+    pairs_per_matchup: usize,
+    base_seed: u64,
+    factories: &mut [Box<dyn FnMut() -> Box<dyn Bot>>],
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(SimProgress),
+) -> Result<SeriesResult, EngineError> {
+    let start = Instant::now();
+    let n = factories.len();
+    let matchup_count = n.saturating_mul(n.saturating_sub(1)) / 2;
+    let total_pairs = matchup_count * pairs_per_matchup;
+    let mut completed_so_far = 0usize;
+    let mut hands_so_far = 0u64;
+    let mut matchups = Vec::with_capacity(matchup_count);
+    let mut cancelled = false;
+    let mut pair_idx = 0u64;
+
+    for i in 0..n {
+        let (left, right) = factories.split_at_mut(i + 1);
+        let make_a = &mut left[i];
+        for make_b in right.iter_mut() {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                break;
+            }
+            pair_idx += 1;
+            let seed = derive_seed(base_seed, pair_idx);
+            let (summary, was_cancelled) = run_duplicate_match(
+                config,
+                pairs_per_matchup,
+                seed,
+                make_a.as_mut(),
+                make_b.as_mut(),
+                cancel,
+                |p| {
+                    on_progress(SimProgress {
+                        completed: completed_so_far + p.completed,
+                        total: total_pairs,
+                        hands_played: hands_so_far + p.hands_played,
+                    });
+                },
+            )?;
+            completed_so_far += summary.pairs_completed;
+            hands_so_far += summary.total_hands;
+            matchups.push(summary);
+            if was_cancelled {
+                cancelled = true;
+                break;
+            }
+        }
+        if cancelled {
+            break;
+        }
+    }
+
+    Ok(SeriesResult {
+        matchups,
+        cancelled,
+        elapsed: start.elapsed(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use rand::{Rng, RngCore};
 
     use super::*;
-    use crate::rules::{BlindLevel, BlindSchedule, ForcedBets, TexasHoldem};
+    use crate::rules::{BlindLevel, ForcedBets, TexasHoldem};
     use crate::state::{PlayerAction, PlayerView};
 
     struct TestCallBot(&'static str);
@@ -216,6 +1026,19 @@ mod tests {
                 choices.push(PlayerAction::Raise(rng.random_range(r.min..=r.max)));
             }
             choices[rng.random_range(0..choices.len())]
+        }
+    }
+
+    struct TestRngHungryBot(&'static str, usize);
+    impl Bot for TestRngHungryBot {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn decide(&mut self, view: &PlayerView, rng: &mut dyn RngCore) -> PlayerAction {
+            for _ in 0..self.1 {
+                let _ = rng.next_u64();
+            }
+            TestCallBot(self.0).decide(view, rng)
         }
     }
 
@@ -288,6 +1111,42 @@ mod tests {
     }
 
     #[test]
+    fn bot_rng_consumption_does_not_shift_deck_shuffles() {
+        let cfg = TableConfig {
+            variant: TexasHoldem::no_limit(),
+            player_names: vec!["A".into(), "B".into()],
+            starting_stack: 500,
+            blind_schedule: BlindSchedule::fixed(ForcedBets::blinds(10, 20)),
+        };
+
+        let mut boards_a = Vec::new();
+        let mut bots_a: Vec<Box<dyn Bot>> = vec![
+            Box::new(TestRngHungryBot("A", 0)),
+            Box::new(TestRngHungryBot("B", 0)),
+        ];
+        run_tournament(cfg.clone(), &mut bots_a, 99, Some(500), |e| {
+            if let GameEvent::StreetDealt { cards, .. } = e {
+                boards_a.push(cards.clone());
+            }
+        })
+        .expect("run a");
+
+        let mut boards_b = Vec::new();
+        let mut bots_b: Vec<Box<dyn Bot>> = vec![
+            Box::new(TestRngHungryBot("A", 160)),
+            Box::new(TestRngHungryBot("B", 37)),
+        ];
+        run_tournament(cfg, &mut bots_b, 99, Some(500), |e| {
+            if let GameEvent::StreetDealt { cards, .. } = e {
+                boards_b.push(cards.clone());
+            }
+        })
+        .expect("run b");
+
+        assert_eq!(boards_a, boards_b);
+    }
+
+    #[test]
     fn chip_conservation_holds_after_every_hand_across_hundreds_of_tournaments() {
         let tournament_count = 200;
         let seat_count = 6;
@@ -337,8 +1196,50 @@ mod tests {
         assert_eq!(summary.tournaments_run, 50);
         assert!(summary.total_hands >= 50);
         assert_eq!(summary.wins_by_seat.iter().sum::<usize>(), 50);
-        // Average of all 6 players' average finish placements must equal (1+2+3+4+5+6)/6 = 3.5.
         let mean_avg_finish: f64 = summary.average_finish_by_seat.iter().sum::<f64>() / 6.0;
         assert!((mean_avg_finish - 3.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn duplicate_match_and_hands_respect_seat_swaps_and_hand_cap() {
+        let cancel = AtomicBool::new(false);
+        let cfg = DuplicateMatchConfig {
+            starting_stack: 1_000,
+            blind_schedule: BlindSchedule::heads_up_100bb_20h(),
+            max_hands: 1_000,
+            measure_latency: true,
+            timeout_policy: DecisionTimeoutPolicy::default(),
+        };
+
+        let (summary, cancelled) = run_duplicate_match(
+            &cfg,
+            4,
+            123,
+            &mut || Box::new(TestCallBot("CallA")),
+            &mut || Box::new(TestRandomBot("RandB")),
+            &cancel,
+            |_| {},
+        )
+        .expect("dup match");
+        assert!(!cancelled);
+        assert_eq!(summary.pairs_completed, 4);
+        assert_eq!(summary.matches_played, 8);
+        assert_eq!(summary.candidate_wins + summary.opponent_wins + summary.draws, 8);
+        assert!(summary.candidate_latency.samples > 0);
+
+        let (hands_summary, hands_cancelled) = run_duplicate_hands(
+            &cfg,
+            10,
+            456,
+            &mut || Box::new(TestCallBot("CallA")),
+            &mut || Box::new(TestCallBot("CallB")),
+            &cancel,
+            |_| {},
+        )
+        .expect("dup hands");
+        assert!(!hands_cancelled);
+        // Identical symmetric bots on swapped identical decks must cancel to exactly 0 bb/100!
+        assert!(hands_summary.bb_per_100.abs() < 1e-9);
+        assert_eq!(hands_summary.draws, 10);
     }
 }
